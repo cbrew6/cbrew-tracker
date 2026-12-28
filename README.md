@@ -373,7 +373,7 @@ and a body of
 ```json
 {
   "payload_version": 1,
-  "client": {"version": "1.0.0"},
+  "client": {"version": "1.0.1"},
   "account": {"display_name": "Ash"},
   "matches": [
     {

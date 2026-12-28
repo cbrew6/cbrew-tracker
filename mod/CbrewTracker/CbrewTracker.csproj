@@ -10,7 +10,7 @@
     <AssemblyName>CbrewTracker</AssemblyName>
     <RootNamespace>CbrewTracker</RootNamespace>
     <LangVersion>9.0</LangVersion>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <!-- The plain version, without the SDK's default "+<commit>" suffix. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

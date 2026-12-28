@@ -1,5 +1,9 @@
 # Changelog
 
+### v1.0.1 - macOS Keychain fix
+
+Fixed unnecessary macOS Keychain prompts on repeat installations. The installer now keeps the game's valid signature when the tracker files are unchanged. macOS may still ask for access after a first install or game update.
+
 ### v1.0.0 - First open-source release
 
 Records ranked Pokémon TCG Live matches from inside the client and sends them to a
