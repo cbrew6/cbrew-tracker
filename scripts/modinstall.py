@@ -288,7 +288,13 @@ def copy_assemblies(game_data, source):
         src = os.path.join(source, name)
         if not os.path.isfile(src):
             raise FileNotFoundError("missing from %s: %s" % (source, name))
-        shutil.copy2(src, os.path.join(managed, name))
+        dest = os.path.join(managed, name)
+        if app_bundle(game_data) and os.path.isfile(dest):
+            # Equal timestamps and sizes do not guarantee equal builds.
+            with open(src, "rb") as new, open(dest, "rb") as old:
+                if new.read() == old.read():
+                    continue
+        shutil.copy2(src, dest)
         done.append(name)
     return done
 
@@ -534,9 +540,15 @@ def _apply(game_data, source=None, log=lambda _m: None):
     """apply(), for a caller already holding the lock."""
     source = source or STASH
     changed = copy_assemblies(game_data, source) + register(game_data)
-    # Unconditionally, not `if changed`: a bundle whose files are all correct can still
-    # have a stale seal - that is exactly what a repair of a signature-only problem
-    # looks like - and re-signing an already-valid bundle costs a fraction of a second.
+    # Keep a valid signing identity on repeat installs. A stale signature
+    # alone is still a repairable problem even if the tracker files match.
+    bundle = app_bundle(game_data)
+    if bundle and not changed:
+        checked = subprocess.run(["codesign", "--verify", "--strict", bundle],
+                                 capture_output=True, timeout=600)
+        if checked.returncode == 0:
+            log("  signature verified, keeping the existing signature")
+            return changed
     if reseal(game_data, log=log):
         changed.append("the application bundle seal")
     return changed

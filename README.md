@@ -41,6 +41,20 @@ right-click the file and choose *Open*; that answer is remembered. Python is not
 on a Mac: every Mac has one, and if it is missing the installer says to run
 `xcode-select --install`.
 
+**If macOS asks for Keychain access** when you launch Pokémon TCG Live, check
+that the dialog names the game and the item you expect. The game may make several
+requests during one launch. **Allow** approves one request. **Always Allow** lets
+that copy of the game access that item again. Other items can still prompt separately.
+Only grant access if you trust the modified game. If unsure, choose **Deny**, which
+may interrupt sign-in. The tracker installer never needs your Keychain password.
+
+Installing, updating or removing the tracker can change the game's signature and
+trigger new prompts. Running the installer again with identical files and a valid
+signature leaves the signature intact. See [Apple's Keychain access guide](https://support.apple.com/guide/mac-help/kychn002/mac).
+
+To return to the publisher-signed game, run `scripts/uninstall-macos.sh` to stop automatic
+repairs, then reinstall the game from its official source.
+
 The game must be closed while installing. Nothing opens afterwards - that is normal. If the
 tracker ever stops recording, a page opens in your browser to say so and what to do.
 

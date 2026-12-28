@@ -65,6 +65,9 @@ Changing the game's files while it is open is how an install gets corrupted."
     exit 1
 fi
 
+step "After a signature change, the game may ask for Keychain access several times."
+step "Only grant access if you trust the modified game. The installer needs no password."
+
 # --- is another build of the tracker already in there? --------------------------------
 #
 # Two builds patch the same three methods and both append to the same events.jsonl, so
