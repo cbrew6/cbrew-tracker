@@ -27,7 +27,9 @@ CARDS = '[["sample","Sample card",60,"Item"]]'
 LOG = "Synthetic battle log\nTest player drew a card."
 NAMES = dict(my_display_name="Test player", opponent_display_name="Test rival")
 CLIENT = dict(client_version="1.45.1", capture_method="mod")
-QUEUE = dict(gameplay_type="Ranked", game_mode="Standard", **CLIENT)
+QUEUE = dict(gameplay_type="Ranked", game_mode="Standard", schema_version=2,
+             my_name_source="mod", i_am_player1=0, season_id=55, **CLIENT)
+STANDINGS = dict(my_elo_after=1510, my_exp_after=0, exp_delta=-10)
 REASON = "match_results_victory_reason_opponent_concede"
 STATS = dict(turns=5, went_first=0, prizes_taken=2, opponent_prizes_taken=0, cards_played=9,
              knockouts=1, shape_source="battle log", my_damage_dealt=200, opponent_damage_dealt=0,
@@ -41,6 +43,8 @@ def expected(mid, share, finished):
     match = dict(match_id=mid, started_at=START, **NAMES, **QUEUE)
     if "elo" in share:
         match.update(my_elo=1500, opponent_elo=1550)
+        if finished:
+            match.update(my_elo_after=1510)
     if "decklist" in share:
         match["my_decklist"] = CARDS
     if "deckinfo" in share:
@@ -48,7 +52,7 @@ def expected(mid, share, finished):
     if finished:
         match.update(ended_at=END, duration_ms=600000)
         if "result" in share:
-            match.update(result="win", end_reason=REASON)
+            match.update(result="win", end_reason=REASON, abbreviated=0)
         if "log" in share:
             match.update(battle_log=LOG, **STATS)
     return match
@@ -113,7 +117,7 @@ class SharingMatrix(unittest.TestCase):
                                      (payload["match_id"],)).fetchall()
         self.assertEqual(json.loads(row[0]), payload)
 
-    def test_casual_without_ratings(self):
+    def test_casual_zero_points(self):
         # Even a ratings-only destination needs the queue when both point totals are zero.
         config = dict(version=2, terms=prefs.TERMS, online=True, daily=False, paused=False,
                       startup=False, record=["elo"], servers=[dict(url=prefs.DEFAULT,
@@ -131,7 +135,7 @@ class SharingMatrix(unittest.TestCase):
                 stream.write(json.dumps(event) + "\n")
             ingest.ingest(str(events), str(submit.DB))
             self.assertEqual(submit.send(), 0)
-            expected_match = dict(match, started_at=START)
+            expected_match = dict(match, started_at=START, schema_version=2, my_name_source="mod")
             if event is end:
                 expected_match.update(ended_at=END, duration_ms=600000, result="win")
             self.assertEqual(self.requests[-1]["matches"], [expected_match])
@@ -172,8 +176,9 @@ class SharingMatrix(unittest.TestCase):
                 # Populate even unchecked data so a sender leak fails the exact comparison.
                 self.db.execute("DELETE FROM matches")
                 fields = dict(match_id=mid, started_at=START, my_id_hash="private",
-                              opponent_id_hash="private", schema_version=2, my_decklist=CARDS,
-                              my_elo=1500, opponent_elo=1550, end_reason=REASON,
+                              opponent_id_hash="private", my_decklist=CARDS,
+                              my_elo=1500, opponent_elo=1550, my_exp=10, opponent_exp=15,
+                              end_reason=REASON, abbreviated=0, **STANDINGS,
                               **NAMES, **QUEUE, **DECK, **STATS)
                 self.db.execute(f"INSERT INTO matches ({','.join(fields)}) VALUES "
                                 f"({','.join('?' for _ in fields)})", list(fields.values()))
@@ -193,7 +198,7 @@ class SharingMatrix(unittest.TestCase):
                     self.assertEqual(len(self.requests), 2 if finished else 1)
                     match = expected(mid, share, finished)
                     self.assertEqual(self.requests[-1], dict(payload_version=1,
-                                     client={"version": version}, matches=[match]))
+                                     client={"version": version}, account={"display_name": "Test player"}, matches=[match]))
                     self.check_snapshot(match)
                 totals["shared" if self.requests else "local"] += 1
         self.assertEqual(totals, dict(invalid=54, local=56, shared=160))

@@ -31,7 +31,7 @@ RELEASES = "https://api.github.com/repos/cbrew6/cbrew-tracker/releases/latest"
 LABELS = {"log": "Battle Log", "elo": "Both Players’ Ratings",
           "deckinfo": "Deck Info and Stats"}
 DETAILS = {"log": "Full log, usernames, card draws and battle stats for both players",
-           "elo": "Elo or ladder points at match start · Shared only as a pair",
+           "elo": "Elo if both players have positive Elo, otherwise points (0 counts in Ranked)",
            "deckinfo": "Cards, quantities, deck name, wins, losses, source and edit count"}
 STYLE = """
 QWidget { color:#F2F6F9; font-size:14px }
@@ -398,8 +398,8 @@ class Settings(QDialog):
             self.field_group(recording, "Local match data", (1,))
             self.record_note = label("", "notice")
             recording.addWidget(self.record_note)
-            recording.addWidget(label("Matches include both names, queue, format, game version, capture method, "
-                                      "timing, result and end reason when available. Clear all boxes to stop recording.", "summary"))
+            recording.addWidget(label("Matches include both names, queue, format, season, seat, game version, capture method, "
+                                      "timing, result, end reason and abbreviated endings when available. Clear all boxes to stop recording.", "summary"))
             self.build_review(review)
         else:
             matches = panel(body, "matches", spacing=10)
@@ -777,8 +777,8 @@ class Settings(QDialog):
         if not self.game:
             self.state.setText(("Starts at sign-in" if self.startup.isChecked() else "Manual startup") +
                                " · " + (count if active else "Sharing off"))
-        self.sharing_note.setText("Sharing includes both names, match ID, queue, format, game version, capture method, "
-                                  "start time, end time, duration, result and end reason when available.")
+        self.sharing_note.setText("Sharing includes both names, match ID, queue, format, season, seat, game version, capture method, "
+                                  "name source, schema version, start time, end time, duration, result, end reason and abbreviated endings.")
         if not any(box.isChecked() for box in self.record.values()):
             summary = "Recording off. Nothing will be sent."
         elif not can_share and editing:
@@ -800,7 +800,7 @@ class Settings(QDialog):
                 self.sharing_note.setText("Recording is off. Go back to select data to record before sharing.")
             elif not can_share:
                 self.sharing_note.setText("Sharing is off. Select an option below to share it with both names, "
-                                          "match ID, queue, format, game version, capture method, timing, result and end reason.")
+                                          "match ID, queue, format, season, seat, game version, capture method, timing, result, end reason and abbreviated endings.")
             else:
                 self.sharing_note.setText("Sharing is off. Select “Enable sharing” to review saved fields and "
                                           "destinations. Until then, matches stay on this device.")

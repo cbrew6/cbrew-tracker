@@ -367,7 +367,7 @@ class Release(unittest.TestCase):
             self.assertEqual(post.call_count, 2)
             for call in post.call_args_list:
                 self.assertEqual(call.args, (prefs.DEFAULT, server["key"],
-                                             [dict(match_id="one", started_at=start, my_elo=1600,
+                                             [dict(match_id="one", schema_version=2, started_at=start, my_elo=1600,
                                                    opponent_elo=1700, my_decklist="cards", my_display_name="private")]))
             db.execute("UPDATE matches SET ended_at=?,result='win' WHERE match_id='one'", (end,))
             db.commit()
@@ -375,7 +375,7 @@ class Release(unittest.TestCase):
             self.assertEqual(submit.send(), 0)
             self.assertEqual(submit.send(), 0)
             final = [c.args[2][0] for c in post.call_args_list[2:] if c.args[0] == prefs.DEFAULT]
-            self.assertEqual(final, [dict(match_id="one", started_at=start, ended_at=end,
+            self.assertEqual(final, [dict(match_id="one", schema_version=2, started_at=start, ended_at=end,
                                           result="win", my_elo=1600, opponent_elo=1700,
                                           my_decklist="cards", my_display_name="private")] * 2)
             self.assertEqual([c.args[2][0] for c in post.call_args_list if c.args[0] == other["url"]],
@@ -419,7 +419,7 @@ class Release(unittest.TestCase):
                     if field == "result":
                         self.assertEqual(snapshots, [])
                         continue
-                    first = dict(match_id=mid, started_at="2099", my_display_name="Player",
+                    first = dict(match_id=mid, schema_version=2, started_at="2099", my_display_name="Player",
                                  opponent_display_name="Rival",
                                  gameplay_type="Ranked" if mid == "rated" else "Casual",
                                  game_mode="Standard" if mid == "rated" else "Expanded")

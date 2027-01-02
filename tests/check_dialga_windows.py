@@ -77,6 +77,8 @@ def run(args, base):
             # Compare the stored projection as well as the raw submission. All names
             # and IDs in these SQL statements are fixed synthetic fixture values.
             fields = ("match_id started_at ended_at duration_ms my_display_name opponent_display_name "
+                      "my_name_source i_am_player1 season_id schema_version abbreviated "
+                      "my_elo_after my_exp_after exp_delta consecutive_wins "
                       "gameplay_type game_mode client_version capture_method end_reason "
                       "turns went_first prizes_taken opponent_prizes_taken cards_played knockouts shape_source "
                       "my_damage_dealt opponent_damage_dealt my_coin_flips_won opponent_coin_flips_won "

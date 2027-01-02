@@ -1,5 +1,12 @@
 # Changelog
 
+### 2.0.0-rc.2 • Rating and match uploads
+
+- The macOS and Windows uninstallers exit after successful removal without asking for another keypress. Errors stay visible.
+- Use Elo when both players have positive Elo. Otherwise send both players’ ladder points, including zero in ranked matches. Matches starting at zero also receive post-match point updates.
+- Restore the tracker label, name source, season, seat, schema version and abbreviated ending flag.
+- With ratings enabled, capture your final Elo or your final points and point change for ranked games. A delayed refresh can update a completed match once. Previous delivery receipts stay final.
+
 ### 2.0.0-rc.1 • Desktop release candidate
 
 - Split setup into Game, Recording, Sharing, Startup and Review. Go back to revise choices before finishing setup.

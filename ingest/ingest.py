@@ -37,7 +37,6 @@ CREATE TABLE IF NOT EXISTS matches (
     my_elo_after          INTEGER,
     my_exp_after          INTEGER,
     exp_delta             INTEGER,
-    consecutive_wins      INTEGER,
     my_deck               TEXT,
     my_decklist           TEXT,
     my_deck_wins          INTEGER,
@@ -96,7 +95,6 @@ CREATE TABLE IF NOT EXISTS season_rank (
     wins                     INTEGER,
     losses                   INTEGER,
     season_matches           INTEGER,
-    consecutive_wins         INTEGER,
     previous_match_exp_delta INTEGER,
     season                   INTEGER
 );
@@ -104,7 +102,7 @@ CREATE TABLE IF NOT EXISTS season_rank (
 
 SEASON_FIELDS = (
     "match_id", "elo", "elo_default", "exp", "highest_exp", "wins", "losses",
-    "season_matches", "consecutive_wins", "previous_match_exp_delta", "season",
+    "season_matches", "previous_match_exp_delta", "season",
 )
 
 
@@ -126,53 +124,35 @@ def attach_standings(db):
     game had no delta until another was played. The season-rank cache carries the value
     that comes back afterwards, so this closes that gap.
 
-    The timestamp filter is load-bearing. The mod stamps a snapshot with the last match it
-    recorded, and that id is set at match *start*, so a cache refresh that happens mid-game
-    carries the current match's id and the *previous* standing. Only a snapshot taken after
-    the match ended describes it.
+    Legacy hooks also tagged mid-game refreshes, so those require a strictly
+    later timestamp. Version 2 only arms the rank hook after writing match_end.
+    Both events can have the same millisecond timestamp.
     """
     updated = 0
-    for mid, ended, start_elo in db.execute(
-            "SELECT match_id, ended_at, my_elo FROM matches "
+    for mid, ended, version, mine, theirs in db.execute(
+            "SELECT match_id, ended_at, schema_version, my_elo, opponent_elo FROM matches "
             "WHERE ended_at IS NOT NULL").fetchall():
         row = db.execute(
-            """SELECT elo, exp, previous_match_exp_delta, consecutive_wins
+            """SELECT elo, exp, previous_match_exp_delta
                  FROM season_rank
-                WHERE match_id = ? AND recorded_at > ?
-             ORDER BY recorded_at LIMIT 1""", (mid, ended)).fetchone()
+                WHERE match_id = ? AND (recorded_at > ? OR (? = 2 AND recorded_at = ?))
+             ORDER BY recorded_at LIMIT 1""", (mid, ended, version, ended)).fetchone()
         if not row:
             continue
         # SQLite does not enforce column types, so a bad value from the mod would sit in an
         # INTEGER column and reach anything downstream as a string - competitiveElo, for one,
         # is a Dictionary<GameMode,uint> in the client. Coerce at the boundary; anything that
         # is not a whole number is stored as absent.
-        row = tuple(whole(v) for v in row)
-
-        # Two rules on the Elo, and neither applies to exp - nought ladder points is a
-        # real standing.
-        #
-        # 0 is how the game says "no competitive rating", not a rating of zero.
-        # competitiveElo is only populated in the top league; MatchHook.EloOrNull() records
-        # a 0 as absent, and this path has to do the same, because whole(0) is 0.
-        #
-        # And 0 is not the only way the cache says nothing. It also reports
-        # competitiveEloDefault - 1500 - for a player who has never been placed, which no
-        # test on the value can tell from a real 1500. So the match's own STARTING figure
-        # decides: `my_elo` comes from PlayerDetails through EloOrNull(), so it is absent
-        # unless the game really did give this player a rating. A number coming out of a
-        # match is only a rating if there was one going in.
-        elo = row[0] if row[0] else None
-        if not start_elo:
+        elo, exp, delta = (whole(v) for v in row)
+        # The cache may report a default Elo even in a ladder-points match.
+        if (whole(mine) or 0) <= 0 or (whole(theirs) or 0) <= 0 or (elo or 0) <= 0:
             elo = None
-        row = (elo,) + row[1:]
-
         db.execute(
             """UPDATE matches
                   SET my_elo_after     = COALESCE(?, my_elo_after),
                       my_exp_after     = COALESCE(?, my_exp_after),
-                      exp_delta        = COALESCE(?, exp_delta),
-                      consecutive_wins = COALESCE(?, consecutive_wins)
-                WHERE match_id = ?""", (row[0], row[1], row[2], row[3], mid))
+                      exp_delta        = COALESCE(?, exp_delta)
+                WHERE match_id = ?""", (elo, exp, delta, mid))
         updated += 1
     return updated
 

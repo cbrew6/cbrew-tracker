@@ -9,7 +9,7 @@ using CbrewTracker.Emit;
 namespace CbrewTracker.Hooks
 {
     /// <summary>
-    /// Records the player's own ranked standing whenever the client refreshes it.
+    /// Records the first eligible ranked standing refresh after a match.
     ///
     ///     SeasonRankQuery.UpdateInfoCache()       -> season_rank
     ///
@@ -19,12 +19,7 @@ namespace CbrewTracker.Hooks
     /// another was played. The season-rank cache holds what the server sends back *after* a
     /// match, so the change lands as soon as the client asks for it.
     ///
-    /// It also carries two things that would otherwise have to be derived or guessed:
-    ///
-    ///   previousMatchExpDelta  the ladder points that last match was worth, stated by the
-    ///                          server - so no points formula has to be reimplemented
-    ///   consecutiveWins        the win streak the game itself is counting, rather than one
-    ///                          reconstructed from our own ledger
+    /// In a points match, previousMatchExpDelta supplies the game's own point change.
     ///
     /// Read-only postfix. The client fetched this for its own account and we observe where
     /// it lands; nothing here asks the server for anything.
@@ -42,11 +37,6 @@ namespace CbrewTracker.Hooks
     {
         private static EventLog _events;
 
-        // UpdateInfoCache is a cache refresh and is called far more often than the values
-        // change. Writing an event per call would bury the log in duplicates, so the last
-        // written snapshot is kept and an identical one is dropped.
-        private static string _last;
-
         // The one type that actually holds the cache. A missing type is skipped rather than
         // failing the whole patch set.
         //
@@ -59,21 +49,12 @@ namespace CbrewTracker.Hooks
             "RainierClientSDK.source.SeasonRank.SeasonRankQuery",
         };
 
-        // Property name -> the field name it is written out as. Every one is optional:
-        // anything the client stops exposing is recorded as absent rather than as zero,
-        // which is the rule competitiveElo already follows outside the top league.
+        // Keep the same rating type as the opening pair for the entire match.
         private static readonly string[][] Fields =
         {
             new[] { "competitiveElo",        "elo" },
-            new[] { "competitiveEloDefault", "elo_default" },
             new[] { "exp",                   "exp" },
-            new[] { "highestExp",            "highest_exp" },
-            new[] { "wins",                  "wins" },
-            new[] { "losses",                "losses" },
-            new[] { "seasonMatches",         "season_matches" },
-            new[] { "consecutiveWins",       "consecutive_wins" },
             new[] { "previousMatchExpDelta", "previous_match_exp_delta" },
-            new[] { "currentSeason",         "season" },
         };
 
         public static void Initialize(EventLog events)
@@ -135,12 +116,15 @@ namespace CbrewTracker.Hooks
             {
                 if (_events == null || __instance == null) return;
 
+                var matchId = MatchHook.PendingRankMatch;
+                if (matchId == null) return;
                 var type = __instance.GetType();
                 var values = new List<KeyValuePair<string, object>>();
                 var seen = 0;
 
                 foreach (var pair in Fields)
                 {
+                    if ((pair[1] == "elo") != MatchHook.UsesElo) continue;
                     object value = null;
                     try
                     {
@@ -153,36 +137,20 @@ namespace CbrewTracker.Hooks
                     }
 
                     value = Scalar(pair[1], value);
+                    if (pair[1] == "elo" && (!int.TryParse(value?.ToString(), out int elo) || elo <= 0))
+                        continue;
                     if (value != null) seen++;
                     values.Add(new KeyValuePair<string, object>(pair[1], value));
                 }
 
-                // Nothing readable at all means the shape moved. Say so once, rather than
-                // writing a row of nulls on every refresh for the rest of the session.
-                if (seen == 0)
-                {
-                    if (_last != "empty")
-                    {
-                        _last = "empty";
-                        Log.Error("season rank: " + type.FullName + " exposed none of the "
-                                + "expected properties; snapshot not recorded.");
-                    }
-                    return;
-                }
-
-                var key = Fingerprint(values);
-                if (key == _last) return;
-                _last = key;
+                if (seen == 0) return;
 
                 var record = new List<KeyValuePair<string, object>>
                 {
                     New("schema_version", EventLog.SchemaVersion),
                     New("event_type",     "season_rank"),
                     New("timestamp",      EventLog.Now()),
-                    // The match this standing follows, so the projection can attach a
-                    // post-match rating to the game that produced it. Null before any match
-                    // has been recorded this launch, which is normal at startup.
-                    New("match_id",       MatchHook.LastMatchId),
+                    New("match_id",       matchId),
                 };
                 record.AddRange(values);
                 record.Add(New("client_version", Bootstrap.ClientVersion));
@@ -190,7 +158,7 @@ namespace CbrewTracker.Hooks
 
                 _events.Write(record);
 
-                Log.Info("season_rank " + Describe(values));
+                MatchHook.RankRecorded(matchId);
             }
             catch (Exception ex)
             {
@@ -208,8 +176,7 @@ namespace CbrewTracker.Hooks
         /// here, at the source.
         ///
         /// Standard is the ranked ladder this tracker is about. A map with no Standard entry
-        /// and more than one mode returns null - absent rather than a guess, the same rule
-        /// competitiveElo already follows outside the top league.
+        /// and more than one mode returns null.
         /// </summary>
         private static object Scalar(string field, object value)
         {
@@ -249,33 +216,6 @@ namespace CbrewTracker.Hooks
         }
 
         private static string _reportedModes;
-
-        private static string Fingerprint(List<KeyValuePair<string, object>> values)
-        {
-            var sb = new StringBuilder();
-            foreach (var v in values)
-            {
-                sb.Append(v.Key).Append('=');
-                sb.Append(v.Value == null
-                    ? "?"
-                    : Convert.ToString(v.Value, CultureInfo.InvariantCulture));
-                sb.Append(';');
-            }
-            return sb.ToString();
-        }
-
-        private static string Describe(List<KeyValuePair<string, object>> values)
-        {
-            var sb = new StringBuilder();
-            foreach (var v in values)
-            {
-                if (v.Value == null) continue;
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(v.Key).Append('=')
-                  .Append(Convert.ToString(v.Value, CultureInfo.InvariantCulture));
-            }
-            return sb.Length == 0 ? "(nothing readable)" : sb.ToString();
-        }
 
         private static KeyValuePair<string, object> New(string k, object v) =>
             new KeyValuePair<string, object>(k, v);

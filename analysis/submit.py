@@ -16,8 +16,10 @@ import preferences as prefs
 HOME = prefs.HOME
 DB = HOME / "matches.sqlite"
 DECK = ("my_deck", "my_deck_wins", "my_deck_losses", "my_deck_source", "my_deck_iterations")
-MATCH_INFO = ("my_display_name", "opponent_display_name", "gameplay_type", "game_mode",
-              "client_version", "capture_method")
+MATCH_INFO = ("my_display_name", "my_name_source", "opponent_display_name", "gameplay_type",
+              "game_mode", "season_id", "i_am_player1", "client_version", "capture_method",
+              "schema_version")
+STANDINGS = ("my_elo_after", "my_exp_after", "exp_delta")
 BATTLE_STATS = ("turns", "went_first", "prizes_taken", "opponent_prizes_taken", "cards_played",
                 "knockouts", "shape_source", "my_damage_dealt", "my_coin_flips_won", "my_mvp_card",
                 "opponent_damage_dealt", "opponent_coin_flips_won", "opponent_mvp_card")
@@ -31,6 +33,8 @@ class DirectOnly(urllib.request.HTTPRedirectHandler):
 def post(url, key, matches):
     version = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
     payload = {"payload_version": 1, "client": {"version": version}, "matches": matches}
+    if matches and matches[0].get("my_display_name"):
+        payload["account"] = {"display_name": matches[0]["my_display_name"]}
     request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={
         "X-Tracker-Key": key, "User-Agent": "ptcgl-tracker", "Content-Type": "application/json"})
     with urllib.request.build_opener(DirectOnly).open(request, timeout=12) as response:
@@ -43,23 +47,44 @@ def post(url, key, matches):
                 and reply.get("skipped", 0) == 0)
 
 
+def ratings(row, include_after):
+    """Pick one opening pair. Late updates must use the same scale."""
+    def available(key, minimum=1):
+        return key in row.keys() and type(row[key]) is int and row[key] >= minimum
+
+    if available("my_elo") and available("opponent_elo"):
+        pair = dict(my_elo=row["my_elo"], opponent_elo=row["opponent_elo"])
+        if include_after and available("my_elo_after"):
+            pair["my_elo_after"] = row["my_elo_after"]
+        return pair
+    # Ranked players can start at zero. Casual games report placeholder zeros.
+    minimum = 0 if "gameplay_type" in row.keys() and row["gameplay_type"] == "Ranked" else 1
+    if available("my_exp", minimum) and available("opponent_exp", minimum):
+        pair = dict(my_exp=row["my_exp"], opponent_exp=row["opponent_exp"])
+        if include_after:
+            for key in ("my_exp_after", "exp_delta"):
+                if key in row.keys() and row[key] is not None:
+                    pair[key] = row[key]
+        return pair
+    return {}
+
+
 def project(row, share, *, finished=True, live=False):
     match = {}
     if live:
         match["started_at"] = row["started_at"]
-        match.update({k: row[k] for k in MATCH_INFO if row[k]})
+        match.update({k: row[k] for k in MATCH_INFO if row[k] is not None and row[k] != ""})
         if finished:
             match["ended_at"] = row["ended_at"]
             if row["duration_ms"]:
                 match["duration_ms"] = row["duration_ms"]
-            if "result" in share and row["end_reason"]:
-                match["end_reason"] = row["end_reason"]
+            if "result" in share:
+                if row["end_reason"]:
+                    match["end_reason"] = row["end_reason"]
+                if row["abbreviated"] is not None:
+                    match["abbreviated"] = row["abbreviated"]
     if "elo" in share:
-        if row["my_elo"] and row["opponent_elo"]:
-            match.update(my_elo=row["my_elo"], opponent_elo=row["opponent_elo"])
-        elif ("my_exp" in row.keys() and "opponent_exp" in row.keys()
-              and row["my_exp"] and row["opponent_exp"]):
-            match.update(my_exp=row["my_exp"], opponent_exp=row["opponent_exp"])
+        match.update(ratings(row, live and finished))
     if "deckinfo" in share:
         match.update({k: row[k] for k in DECK if row[k] is not None})
     if "decklist" in share and row["my_decklist"]:
@@ -105,7 +130,14 @@ def deliver(server, profile):
         for row in rows:
             mid = row["match_id"]
             finished = row["ended_at"] is not None
-            if mid in sent or (not finished and mid in started):
+            # The rank cache may refresh after the final upload. Only refresh
+            # an explicitly pending row. Old receipts remain final.
+            if mid in sent:
+                if not (sent[mid] == "awaiting_rank" and finished and live and "elo" in server["share"]):
+                    continue
+                if ratings(row, True).keys().isdisjoint(STANDINGS):
+                    continue
+            elif not finished and mid in started:
                 continue
             # A completed snapshot supersedes any failed or acknowledged start.
             # Receivers replace the row, so include every available selected field
@@ -120,7 +152,10 @@ def deliver(server, profile):
             if not post(server["url"], key, [match]):
                 raise ValueError("rejected")
             if finished:
-                sent[mid] = True
+                awaiting = (live and row["gameplay_type"] == "Ranked"
+                            and ("my_elo" in match or "my_exp" in match)
+                            and match.keys().isdisjoint(STANDINGS))
+                sent[mid] = "awaiting_rank" if awaiting else True
                 started.pop(mid, None)
             else:
                 started[mid] = True

@@ -14,7 +14,7 @@ namespace CbrewTracker.Emit
     /// </summary>
     internal sealed class EventLog
     {
-        public const int SchemaVersion = 1;
+        public const int SchemaVersion = 2;
 
         private readonly string _path;
         private readonly byte[] _salt;

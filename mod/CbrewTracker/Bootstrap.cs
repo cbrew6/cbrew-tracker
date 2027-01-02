@@ -69,6 +69,7 @@ namespace CbrewTracker
             }
 
             MatchHook.Initialize(events, dataDir);
+            SeasonRankHook.Initialize(events);
             UpdaterHandoffHook.Initialize(dataDir);
 
             try
@@ -101,6 +102,14 @@ namespace CbrewTracker
         {
             var harmony = new Harmony(HarmonyId);
             harmony.CreateClassProcessor(typeof(MatchHook)).Patch();
+            try
+            {
+                harmony.CreateClassProcessor(typeof(SeasonRankHook)).Patch();
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Post-match ratings unavailable: {ex.Message}");
+            }
             // Separate again, for the same reason. This one patches a BCL method rather than a
             // game method, and if that ever fails the cost must be the seamless re-attach after
             // an update - never match capture. Its Prepare() skips it entirely on any platform

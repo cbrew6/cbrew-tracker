@@ -41,12 +41,20 @@ namespace CbrewTracker.Hooks
         // so the first one to record wins and the other is ignored.
         private static string _lastRecordedMatchId;
 
-        /// <summary>
-        /// The most recent match this launch recorded, or null before the first one.
-        /// Read by SeasonRankHook so a standing snapshot can be attached to the match it
-        /// followed - the season-rank refresh carries no match id of its own.
-        /// </summary>
-        public static string LastMatchId => _lastRecordedMatchId;
+        // Cache updates don't carry a match ID. Accept a refresh only just after
+        // a ranked game that had ratings enabled at both ends.
+        private static string _rankMatch;
+        private static DateTime _rankUntil;
+        private static bool _trackRank;
+        public static bool UsesElo { get; private set; }
+        public static string PendingRankMatch =>
+            _rankMatch != null && DateTime.UtcNow <= _rankUntil && Capture().Contains("elo")
+                ? _rankMatch : null;
+
+        public static void RankRecorded(string matchId)
+        {
+            if (_rankMatch == matchId) _rankMatch = null;
+        }
 
         private static string _dataDir;
 
@@ -77,13 +85,6 @@ namespace CbrewTracker.Hooks
             catch (Exception) { }
             return new HashSet<string>();
         }
-
-        /// <summary>
-        /// competitiveElo arrives as 0 outside Arceus League - the game's own PlayerDetails
-        /// constructor only copies it when seasonLeagueNumber == 5, server-side, before we
-        /// ever see the object. Record that as absent rather than as a rating of zero.
-        /// </summary>
-        private static object EloOrNull(uint elo) => elo == 0 ? null : (object)elo;
 
         // Keep the two visible names, never the client's internal suffix.
         private static string DisplayName(string raw) =>
@@ -299,6 +300,8 @@ namespace CbrewTracker.Hooks
                 return;   // the other hook already recorded this match
 
             _lastRecordedMatchId = matchId;
+            _rankMatch = null;
+            _trackRank = false;
             _openMatchId = null;
             _startedWith = Capture();
             if (_startedWith.Count == 0 || string.IsNullOrEmpty(matchId)) return;
@@ -310,12 +313,13 @@ namespace CbrewTracker.Hooks
 
             var fields = new List<KeyValuePair<string, object>>
             {
-                New("schema_version", 2),
+                New("schema_version", EventLog.SchemaVersion),
                 New("event_type", "match_start"),
                 New("timestamp", EventLog.Now()),
                 New("match_id", matchId),
                 New("gameplay_type", NetworkMatchController.gameplayType.ToString()),
                 New("game_mode", NetworkMatchController.gameMode.ToString()),
+                New("i_am_player1", isP1),
                 New("my_display_name", DisplayName(me.playerName)),
                 New("opponent_display_name", DisplayName(opp.playerName)),
                 New("my_id_hash", _events.HashPlayerId(me.playerId)),
@@ -324,14 +328,19 @@ namespace CbrewTracker.Hooks
             };
             if (_startedWith.Contains("elo"))
             {
-                fields.Add(New("my_elo", EloOrNull(me.competitiveElo)));
-                fields.Add(New("opponent_elo", EloOrNull(opp.competitiveElo)));
-                // Below the top league the versus screen shows ladder points.
-                if (me.competitiveElo == 0 || opp.competitiveElo == 0)
+                UsesElo = me.competitiveElo > 0 && opp.competitiveElo > 0;
+                if (UsesElo)
+                {
+                    fields.Add(New("my_elo", me.competitiveElo));
+                    fields.Add(New("opponent_elo", opp.competitiveElo));
+                }
+                else
                 {
                     fields.Add(New("my_exp", me.playerExp));
                     fields.Add(New("opponent_exp", opp.playerExp));
                 }
+                // Zero ladder points is a valid opening standing in ranked play.
+                _trackRank = NetworkMatchController.gameplayType.ToString() == "Ranked";
             }
             if (_startedWith.Contains("decklist"))
                 fields.Add(New("my_decklist", DeckList(me)));
@@ -428,11 +437,12 @@ namespace CbrewTracker.Hooks
 
                 var fields = new List<KeyValuePair<string, object>>
                 {
-                    New("schema_version", 2),
+                    New("schema_version", EventLog.SchemaVersion),
                     New("event_type", "match_end"),
                     New("timestamp", EventLog.Now()),
                     New("match_id", matchId),
                     New("duration_ms", durationMs),
+                    New("abbreviated", useAbbreviatedResults),
                     New("result", result),
                     New("battle_log", logPath)
                 };
@@ -440,8 +450,6 @@ namespace CbrewTracker.Hooks
                     fields.Add(New("end_reason", gameEndReasonLocID));
                 if (_startedWith.Contains("log"))
                 {
-                    // Ingest uses this marker to distinguish old events with reversed loss stats.
-                    fields.Add(New("abbreviated", useAbbreviatedResults));
                     // Stats belong to the player's seat regardless of who won.
                     var mine = isP1 ? modification?.player1Stats : modification?.player2Stats;
                     var theirs = isP1 ? modification?.player2Stats : modification?.player1Stats;
@@ -453,6 +461,11 @@ namespace CbrewTracker.Hooks
                     fields.Add(New("opponent_mvp_card", theirs?.mvpCardSourceID));
                 }
                 _events.Write(fields);
+                if (_trackRank && _startedWith.Contains("elo"))
+                {
+                    _rankUntil = DateTime.UtcNow.AddMinutes(2);
+                    _rankMatch = matchId;
+                }
                 Log.Info("match_end recorded");
             }
             catch (Exception ex)

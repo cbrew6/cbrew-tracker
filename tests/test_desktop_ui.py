@@ -1,5 +1,7 @@
 """Exercise the real Qt dialogs without a game, internet or an installed profile."""
 import os
+import platform
+import subprocess
 from io import BytesIO
 from itertools import product
 from pathlib import Path
@@ -11,6 +13,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+if sys.platform == "darwin" and platform.machine() == "arm64":
+    # Qt aborts the entire interpreter on import if a sandbox blocks its NEON check.
+    neon = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.neon"], capture_output=True)
+    if neon.returncode or neon.stdout.strip() != b"1":
+        raise unittest.SkipTest("Qt requires access to hw.optional.neon on Apple silicon")
 if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:

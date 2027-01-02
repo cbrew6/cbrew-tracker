@@ -1,4 +1,4 @@
-# cbrew Tracker 2.0.0-rc.1
+# cbrew Tracker 2.0.0-rc.2
 
 An unofficial desktop tracker for Pokémon TCG Live on Windows and macOS. This is a release candidate for testing.
 
@@ -21,7 +21,7 @@ Setup replaces recognized older tracker registrations and installs the backgroun
 | Choice | What it includes |
 | --- | --- |
 | Battle Log | The full log, including usernames and card draws, and available battle stats. These include who went first, turns, prizes, cards played, knockouts, damage, coin flips won and MVP cards. The tracker sends the full log only when the result is known. It can reveal cards even with deck sharing off. |
-| Both Players’ Ratings | Match-start Elo when both players have it, otherwise ladder points if available for both. |
+| Both Players’ Ratings | Elo when both players have positive Elo. Otherwise, both players’ ladder points when available. Zero points count in ranked matches. Ranked matches can include your final Elo or, for points matches, your final points and point change. |
 | Deck Info and Stats | Your cards, quantities, deck name, wins, losses, source and edit count when available. |
 
 Sharing includes basic match information with each selected option. Clearing the last Share box turns **Enable sharing** off. You can select a Share box to turn it back on. With no options selected, the tracker sends nothing. Clearing the choices for one destination leaves other destinations alone. Save to apply your changes. To stop recording, clear all three Record boxes too.
@@ -30,7 +30,7 @@ A dash in the deck row means an older choice still covers only cards or only dec
 
 The tracker records both players’ display names, the queue (such as Casual or Ranked) and the format (such as Standard or Expanded) with each match. It uses a match ID, timestamps, game version and a salted local player identifier to organize recordings. Sharing binds to the first observed profile after enabling it. Other profiles stay local. Each destination receives the tracker version and its own persistent random installation key. A server also sees your IP address. Recipients control how they store or publish what you send.
 
-When you share **any option**, each enabled destination receives both display names, queue, format, game version, capture method, match ID, start time and its selected data as available when play begins. When play ends, the tracker updates the same entry with the end time, duration, result, reason the match ended and available selected fields. Duration comes from the game timer when available, otherwise from the event timestamps. Results and end reasons are included when the game reports them, even when you leave the battle log unchecked.
+When you share **any option**, each enabled destination receives both display names, the source of your name, queue, format, season, player seat, game version, capture method, schema version, match ID, start time and its selected data as available when play begins. When play ends, the tracker updates the same entry with the end time, duration, result, end reason, whether the ending was abbreviated and available selected fields. If the game refreshes your ranked standing within two minutes and before the next match, ratings sharing can send one more update to the same entry. Duration comes from the game timer when available, otherwise from the event timestamps. Results and end reasons are included when the game reports them, even when you leave the battle log unchecked.
 
 Dialga shows **Unfinished** until it receives a result. Some abbreviated endings have no reported winner and can keep that label after the end update arrives. Use **All profiles** to see unnamed submissions.
 
@@ -65,9 +65,9 @@ Upgrade and uninstall leave downloaded ZIPs, extracted folders and their backups
 
 ## Receiver compatibility
 
-The client posts JSON over HTTPS to `https://dialga.org/tracker/submit.php` or your chosen endpoint. The request carries `X-Tracker-Key`, `payload_version` 1, `client.version` and a `matches` array. Names are sent as `my_display_name` and `opponent_display_name`. Game account IDs and the local profile hash stay on the device.
+The client posts JSON over HTTPS to `https://dialga.org/tracker/submit.php` or your chosen endpoint. The request carries `X-Tracker-Key`, `payload_version` 1, `client.version` and a `matches` array. Names are sent as `my_display_name` and `opponent_display_name`. The tracker repeats your display name in `account.display_name` for the installation label. Game account IDs and the local profile hash stay on the device.
 
-Respond with HTTP 200 and `{"ok":true}`. If present, `accepted` and `projected` must equal the batch size and `skipped` must be zero. Update existing rows by installation key and match ID. Both snapshots contain `match_id`, `started_at` and the selected fields available at that point. When available, both include the queue in `gameplay_type`, format in `game_mode`, game version in `client_version` and `capture_method`, even without ratings. The final snapshot adds `ended_at` and may arrive without a start. See [the local example](examples/receiver.py) and [the sender](analysis/submit.py). The example requires a separate HTTPS frontend for client use. Older command-line options to force uploads, verify a server or switch destinations have been retired. Use Settings to configure sharing.
+Respond with HTTP 200 and `{"ok":true}`. If present, `accepted` and `projected` must equal the batch size and `skipped` must be zero. Update existing rows by installation key and match ID. All snapshots contain `match_id`, `started_at` and the selected fields available at that point. When available, each includes `gameplay_type`, `game_mode`, `client_version`, `capture_method`, `season_id`, `schema_version`, `my_name_source` and `i_am_player1`. A completed snapshot adds `ended_at` and the available result fields including `abbreviated`. It may arrive without a start. A late ranked refresh repeats the completed snapshot with `my_elo_after` for an Elo pair or the available `my_exp_after` and `exp_delta` for a ladder points pair. See [the local example](examples/receiver.py) and [the sender](analysis/submit.py). The example requires a separate HTTPS frontend for client use. Older command-line options to force uploads, verify a server or switch destinations have been retired. Use Settings to configure sharing.
 
 ## Build and test
 
@@ -100,6 +100,8 @@ python -m unittest discover -s tests -p test_sharing_matrix.py -v
 The first check tries all eight Share selections and verifies the saved settings. Turn off sharing to save an empty selection.
 
 The second check tries all 27 combinations of off, record only, and record and share across the three options. It also covers 243 combinations from older profiles. It checks the local recording flags and exact opening and final requests against the example receiver, including repeat polls. It verifies that local-only settings send nothing and invalid settings are rejected.
+
+Run `python -m unittest discover -s tests -p test_dialga_fields.py` to check delayed ratings and compare the sender against Dialga’s PHP projection. The field comparison looks for a sibling `ptcgl-tracker-server` checkout or the path set in `DIALGA_SERVER`. It skips the comparison if neither is available.
 
 From a Windows source checkout, you can repeat the second check against a local copy of Dialga's PHP endpoint and schema. Supply the server checkout, a portable MariaDB bin directory and PHP CGI with mbstring and pdo_mysql.
 

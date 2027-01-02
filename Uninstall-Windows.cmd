@@ -6,5 +6,5 @@ choice /C YN /M "Uninstall cbrew Tracker"
 if errorlevel 2 exit /b 0
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\uninstall-windows.ps1"
 set RC=%ERRORLEVEL%
-pause
+if not "%RC%"=="0" pause
 exit /b %RC%

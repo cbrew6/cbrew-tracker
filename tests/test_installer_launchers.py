@@ -56,13 +56,23 @@ class SetupStartup(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "darwin", "macOS Terminal launcher")
 class MacLauncher(unittest.TestCase):
     def test_double_click_success_and_failure(self):
+        self.check_launcher("Install-macOS.command", "install.sh")
+
+    def test_uninstall_success_and_failure(self):
+        self.check_launcher("Uninstall-macOS.command", "uninstall-macos.sh", answer=b"y\n")
+
+    def test_uninstall_cancel(self):
+        self.check_launcher("Uninstall-macOS.command", "uninstall-macos.sh", answer=b"n\n")
+
+    def check_launcher(self, launcher, script, answer=b""):
         import pty
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             (folder / "scripts").mkdir()
-            shutil.copy(ROOT / "Install-macOS.command", folder)
-            installer = folder / "scripts/install.sh"
-            installer.write_text('#!/bin/bash\nexit "$1"\n')
+            shutil.copy(ROOT / launcher, folder)
+            shutil.copy(ROOT / "scripts/macos-common.sh", folder / "scripts")
+            installer = folder / "scripts" / script
+            installer.write_text('#!/bin/bash\necho "$TEST_STATUS" >> calls\nexit "$TEST_STATUS"\n')
             installer.chmod(0o755)
             osa = folder / "osascript"
             osa.write_text("""#!/bin/bash
@@ -78,17 +88,23 @@ fi
             master, slave = pty.openpty()
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
-            for status in (7, 0):
-                if status:
-                    os.write(master, b"\n")
-                result = subprocess.run(["/bin/bash", "-c", './Install-macOS.command "$1"; exit $?',
-                                         "login", str(status)], cwd=temp, env=env, stdin=slave,
+            cancelled = answer == b"n\n"
+            for status in ((0,) if cancelled else (7, 0)):
+                # A successful uninstall should require only the confirmation.
+                env["TEST_STATUS"] = str(status)
+                os.write(master, answer + (b"\n" if status else b""))
+                result = subprocess.run(["/bin/bash", "-c", './"$1"; exit $?',
+                                         "login", launcher], cwd=temp, env=env, stdin=slave,
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual((folder / "lookup").read_text().strip(), f"lookup {status}")
                 self.assertEqual("Press return" in result.stdout, bool(status))
                 if status:
                     self.assertFalse((folder / "closed").exists())
+            if cancelled:
+                self.assertFalse((folder / "calls").exists())
+            else:
+                self.assertEqual((folder / "calls").read_text().splitlines(), ["7", "0"])
             for _ in range(40):
                 if (folder / "closed").exists():
                     break
