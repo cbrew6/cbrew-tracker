@@ -10,17 +10,71 @@
 
 cd "$(dirname "$0")" || exit 1
 
-# install.sh prints the whole story, success or failure, in plain words. Nothing is added
-# on top of it here - a second banner is how a run ends with two different "Done" messages.
 ./scripts/install.sh "$@"
 RC=$?
 
-echo ""
-# Only when a person is watching. Terminal can be set to close the window the moment the
-# script exits, which would take the result with it - but a prompt in a scripted run would
-# hang forever instead.
-if [ -t 0 ]; then
-    printf 'Press return to close this window. '
+if [ -t 0 ] && [ "${TERM_PROGRAM:-}" = Apple_Terminal ]; then
+    # Identify our own window while the tty still exists. Never close a group of tabs.
+    window_id=$(osascript - "$(tty)" "$RC" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+    set deviceName to item 1 of argv
+    tell application "/System/Applications/Utilities/Terminal.app"
+        repeat with w in windows
+            repeat with t in tabs of w
+                if tty of t is deviceName then
+                    if item 2 of argv is not "0" then
+                        set selected of t to true
+                        set miniaturized of w to false
+                        set index of w to 1
+                        activate
+                    else if (count tabs of w) is 1 then
+                        return id of w
+                    end if
+                    return
+                end if
+            end repeat
+        end repeat
+    end tell
+end run
+APPLESCRIPT
+)
+    if [[ "$RC" = 0 && "$window_id" =~ ^[0-9]+$ ]]; then
+        # Finder's launch command exits the parent shell. A shell someone was
+        # already using stays alive, so leave that window alone.
+        shell_pid=$PPID
+        (
+            trap '' HUP
+            for attempt in {1..30}; do
+                sleep 0.1
+                if ! kill -0 "$shell_pid" 2>/dev/null; then
+                    osascript - "$window_id" <<'APPLESCRIPT'
+on run argv
+    set targetID to (item 1 of argv) as integer
+    if application "/System/Applications/Utilities/Terminal.app" is running then
+        tell application "/System/Applications/Utilities/Terminal.app"
+            repeat 10 times
+                if not (exists window id targetID) then return
+                set w to window id targetID
+                if (count tabs of w) is not 1 then return
+                if not (busy of (tab 1 of w)) then
+                    close w
+                    return
+                end if
+                delay 0.1
+            end repeat
+        end tell
+    end if
+end run
+APPLESCRIPT
+                    break
+                fi
+            done
+        ) </dev/null >/dev/null 2>&1 &
+    fi
+fi
+
+if [ "$RC" -ne 0 ] && [ -t 0 ]; then
+    printf '\nPress return to exit. '
     read -r _
 fi
-exit $RC
+exit "$RC"

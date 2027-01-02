@@ -9,12 +9,8 @@ REM machine setting. It is needed because the default policy blocks local .ps1 f
 
 title cbrew Tracker - Install
 
-REM install.ps1 prints the whole story, success or failure, in plain words. This file
-REM adds nothing on top of it - it only keeps the window open until a key is pressed.
-
+REM Double-clicked consoles exit automatically. Keep failures visible for diagnosis.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install.ps1" %*
 set RC=%ERRORLEVEL%
-
-echo.
-pause
+if not "%RC%"=="0" pause
 exit /b %RC%

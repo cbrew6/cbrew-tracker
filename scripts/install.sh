@@ -67,7 +67,7 @@ Download it again from the releases page."
     exit 1
 fi
 
-"$HERE/install-macos.sh" --game-path "$GAME_PATH"
+PTCGL_INSTALL_PYTHON="$PY" "$HERE/install-macos.sh" --game-path "$GAME_PATH"
 "$HERE/install-watcher-macos.sh"
 echo "Done. Open cbrew Tracker from the menu bar."
 log_line "OK    install finished"

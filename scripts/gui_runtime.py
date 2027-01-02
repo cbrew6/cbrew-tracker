@@ -3,7 +3,6 @@ import hashlib
 import os
 from pathlib import Path
 import platform
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,8 +32,8 @@ def works(folder):
                           capture_output=True, timeout=40).returncode == 0
 
 
-def prepare():
-    if works(ROOT):
+def prepare(*, repair=False):
+    if not repair and works(ROOT):
         return
     if sys.platform == "win32" and (sys.maxsize < 2**32 or platform.machine().lower() == "arm64"):
         raise RuntimeError("Please use 64-bit x64 Python for this build.")
@@ -46,8 +45,15 @@ def prepare():
             wheel = Path(temp) / "package.whl"
             with urllib.request.urlopen("https://files.pythonhosted.org/packages/" + url,
                                         timeout=60) as response, wheel.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            if hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
+                digest = hashlib.sha256()
+                downloaded = 0
+                while chunk := response.read(1024 * 1024):
+                    digest.update(chunk)
+                    output.write(chunk)
+                    downloaded += len(chunk)
+                    if downloaded % (10 * 1024 * 1024) == 0:
+                        print(f"  Downloaded {downloaded // (1024 * 1024)} MB...", flush=True)
+            if digest.hexdigest() != expected:
                 raise ValueError("The desktop package failed verification. Download again.")
             with zipfile.ZipFile(wheel) as archive:
                 archive.extractall(stage)
@@ -68,5 +74,30 @@ def prepare():
             raise
 
 
+def setup(game):
+    # -I excludes user packages and the script directory. Trust only the
+    # installer and its own Qt runtime for setup.
+    here = Path(__file__).resolve().parent
+    sys.path.insert(0, str(here))
+    import deploy
+    deploy.verify_source(here.parent / "mod" / "build")
+
+    # Use the actual dialog imports as the cached runtime check. If an import
+    # fails, start fresh after repair so no partially loaded Qt modules survive.
+    if (ROOT / "PySide6").is_dir():
+        try:
+            import desktop
+        except (ImportError, OSError):
+            pass
+        else:
+            application = desktop.app()
+            return 0 if desktop.Settings(game).exec() else 2
+
+    prepare(repair=True)
+    os.execl(sys.executable, sys.executable, "-I", str(here / "desktop.py"), "--setup", game)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--setup":
+        sys.exit(setup(sys.argv[2]))
     prepare()

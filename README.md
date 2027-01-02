@@ -12,15 +12,15 @@ An unofficial desktop tracker for Pokémon TCG Live on Windows and macOS. This i
 4. Review your settings. Use **Back** to make changes or choose **Finish setup** to apply them. If the game or its updater is running, close it normally. Setup waits and continues automatically. An older tracker may keep working under its old settings until the upgrade proceeds.
 5. Wait for startup confirmation. Open the amber icon by the Windows clock or in the macOS menu bar. Launch the game normally.
 
-Setup replaces recognized older tracker registrations and installs the background program in your home folder. It preserves match history. On upgrade from 1.x, sharing starts off. The original destination keeps its valid installation ID so the server can recognize the same tracker when you resume sharing. New destinations receive separate IDs. Subsequent 2.x installs start from saved choices, with a fresh risk acknowledgement at setup. Gray checks show the proposed selections while sharing is off. Review them before enabling sharing.
+Setup replaces recognized older tracker registrations and installs the background program in your home folder. It preserves match history. Every install, upgrade and reinstall starts with **Enable sharing** on and all recording and sharing fields selected for enabled destinations. If none are enabled, setup proposes Dialga. Review the destinations and selected fields before finishing. You can turn sharing off or choose fewer fields. Canceling leaves the current settings unchanged. The original destination keeps its valid installation ID, and new destinations receive separate IDs.
 
 ## Control what leaves the device
 
-**Record** controls new local data. **Share** controls what each destination receives. If you add multiple destinations, select **Edit fields** to choose which one to edit. Fresh installations start with every field selected and [dialga.org](https://dialga.org) as the destination. No new tracker settings take effect until you finish setup. You can add, disable or remove HTTPS destinations. Confirm full logs separately for each recipient.
+**Record** controls new local data. **Share** controls what each destination receives. If you add multiple destinations, select **Edit fields** to choose which one to edit. Fresh installations start with every field selected and [dialga.org](https://dialga.org) as the destination. No new tracker settings take effect until you finish setup. You can add, disable or remove HTTPS destinations. Choose **Finish setup** or **Save changes** to apply the selected fields for each recipient.
 
 | Choice | What it includes |
 | --- | --- |
-| Battle Log | The full log, including usernames and card draws, and available battle stats. These include who went first, turns, prizes, cards played, knockouts, damage, coin flips won and MVP cards. Sharing requires confirmation and a known result. It can reveal cards even with deck sharing off. |
+| Battle Log | The full log, including usernames and card draws, and available battle stats. These include who went first, turns, prizes, cards played, knockouts, damage, coin flips won and MVP cards. The tracker sends the full log only when the result is known. It can reveal cards even with deck sharing off. |
 | Both Players’ Ratings | Match-start Elo when both players have it, otherwise ladder points if available for both. |
 | Deck Info and Stats | Your cards, quantities, deck name, wins, losses, source and edit count when available. |
 
@@ -97,7 +97,7 @@ python -m unittest discover -s tests -p test_desktop_ui.py -k all_share_checkbox
 python -m unittest discover -s tests -p test_sharing_matrix.py -v
 ```
 
-The first check tries all eight Share selections and verifies the saved settings. Sharing a battle log requires confirmation. Turn off sharing to save an empty selection.
+The first check tries all eight Share selections and verifies the saved settings. Turn off sharing to save an empty selection.
 
 The second check tries all 27 combinations of off, record only, and record and share across the three options. It also covers 243 combinations from older profiles. It checks the local recording flags and exact opening and final requests against the example receiver, including repeat polls. It verifies that local-only settings send nothing and invalid settings are rejected.
 

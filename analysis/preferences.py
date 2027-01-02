@@ -88,7 +88,7 @@ def validate(c):
         if not fields or not fields <= set(c["record"]):
             raise ValueError("Choose recorded fields for each enabled destination.")
         if "log" in fields and ("result" not in fields or s.get("confirmed") is not True):
-            raise ValueError("Confirm battle log sharing and include the result.")
+            raise ValueError("Invalid battle log settings. Review the shared fields and save again.")
     return c
 
 
@@ -118,6 +118,25 @@ def draft():
                 enabled=True, share=list(FIELDS), confirmed=False)])
 
 
+def setup_draft():
+    """Offer full sharing on every install without changing the running tracker."""
+    c = draft()
+    c["record"] = list(FIELDS)
+    servers = c["servers"]
+    if not any(s["enabled"] for s in servers):
+        # Reuse Dialga's installation ID without reactivating disabled custom URLs.
+        dialga = next((s for s in servers if s["url"] == DEFAULT), None)
+        if dialga is None:
+            servers.append(dict(url=DEFAULT, enabled=True, share=[], confirmed=False))
+        else:
+            dialga.update(enabled=True, confirmed=False)
+    for server in servers:
+        if server["enabled"]:
+            server["share"] = list(FIELDS)
+    c["online"] = True
+    return c
+
+
 def legacy_identity():
     """Return the old install ID only for its original HTTPS endpoint."""
     old = read(LEGACY)
@@ -141,7 +160,7 @@ def destinations(c):
 
 
 def review(c, previous):
-    """Apply the automatic result only on explicit save, never on load or pause."""
+    """Apply the selected sharing options only on Finish setup or Save changes."""
     def with_result(fields):
         optional = [field for field in fields if field != "result"]
         return ["result", *optional] if optional else []
@@ -150,12 +169,12 @@ def review(c, previous):
     if not destinations(c):
         c["online"] = False
     for server in c["servers"]:
-        if not has_selection(server):
-            server["confirmed"] = False
-            if c["online"]:
-                server["enabled"] = False
+        if c["online"] and not has_selection(server):
+            server["enabled"] = False
         server["live"] = c["online"] and server["enabled"]
         server["share"] = with_result(server["share"])
+        # Keep the v2 file format. Saving the Battle Log selection is sufficient.
+        server["confirmed"] = server["live"] and "log" in server["share"]
     return prepare(c, previous)
 
 

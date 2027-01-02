@@ -19,7 +19,7 @@ import deploy
 import modinstall
 import preferences as prefs
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QLockFile, QSize
-from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor, QPen
+from PySide6.QtGui import QAction, QCursor, QIcon, QPixmap, QPainter, QColor, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QStyle, QStyleOptionButton,
@@ -54,7 +54,7 @@ QLabel#lead { font-size:14px; color:#C4D0D9 }
 QLabel#section { font-size:15px; font-weight:600 }
 QLabel#hint, QLabel#column { color:#AEBCC5; font-size:12px }
 QLabel#column { font-weight:600 }
-QLabel#notice, QLabel#consent, QLabel#state { color:#F0A32E; font-size:13px }
+QLabel#notice, QLabel#state { color:#F0A32E; font-size:13px }
 QLabel#state { font-weight:600 }
 QLabel#error { color:#FA8297; font-size:13px }
 QLabel#summary { background:#1E272E; border-radius:8px; padding:10px 12px; font-size:13px }
@@ -251,7 +251,7 @@ class GameFolder(QLabel):
 
 
 class Destination:
-    """One editable recipient with its own selection, consent and delivery status."""
+    """One editable recipient with its own selection and delivery status."""
 
     def __init__(self, dialog, server):
         self.server = server
@@ -270,10 +270,6 @@ class Destination:
         self.fields = label("")
         self.edit = button("Edit fields", lambda: dialog.select(self), "edit")
         controls(body, self.fields, self.edit).setStretch(0, 1)
-        self.agreement = panel(body, "agreement")
-        self.consent = check("", False, lambda value: dialog.confirm(self, value))
-        checkline(self.agreement, self.consent, "I agree to send the full battle log and both players’ stats "
-                  "to this destination, including usernames and card draws.", "consent")
         delivery = {}
         if server.get("key"):
             token = hashlib.sha256(server["key"].encode()).hexdigest()
@@ -288,7 +284,7 @@ class Destination:
         selected(self.frame, editing)
         selected(self.edit, editing)
         self.enabled.setEnabled(editable)
-        self.enabled.setChecked(self.server["enabled"])
+        self.enabled.setChecked(editable and self.server["enabled"])
         self.enabled.setAccessibleName(f"Enable destination {number}")
         self.url.setAccessibleName(f"Destination {number} URL")
         self.url.setEnabled(editable and self.server["enabled"])
@@ -307,8 +303,6 @@ class Destination:
         elif "deckinfo" in shared:
             fields.append("Deck details without cards")
         self.fields.setText(" · ".join(fields) if active else "Sharing off")
-        self.agreement.parentWidget().setVisible(active and "log" in self.server["share"])
-        self.consent.setChecked(self.server["confirmed"])
 
 
 class Settings(QDialog):
@@ -322,7 +316,7 @@ class Settings(QDialog):
     def __init__(self, game=None, status=""):
         super().__init__()
         self.game = game
-        self.config = prefs.draft()
+        self.config = prefs.setup_draft() if game else prefs.draft()
         self.servers = self.config["servers"]
         # Disabled destinations in older profiles may still list unrecorded fields.
         for server in self.servers:
@@ -499,7 +493,7 @@ class Settings(QDialog):
             names.setSpacing(1)
             row.addLayout(names, 1)
             names.addWidget(label(title, "fieldName"))
-            if 1 in visible_columns:
+            if 1 in visible_columns or key == "log":
                 names.addWidget(label(detail))
             for col in visible_columns:
                 boxes = self.record if col == 1 else self.share
@@ -654,7 +648,7 @@ class Settings(QDialog):
             for s in self.servers:
                 s["enabled"] = False
         self.online.setChecked(True)
-        server = dict(url="", enabled=True, confirmed=False, share=list(self.config["record"]))
+        server = dict(url="", enabled=True, share=list(self.config["record"]))
         self.servers.append(server)
         row = Destination(self, server)
         self.rows.append(row)
@@ -676,7 +670,7 @@ class Settings(QDialog):
 
     def address(self, row, text):
         row.suspended_shares.clear()
-        row.server.update(url=text.strip(), confirmed=False)
+        row.server["url"] = text.strip()
         self.select(row)
 
     def toggle_server(self, row, value):
@@ -685,10 +679,6 @@ class Settings(QDialog):
             self.current = row
         elif self.current is row:
             self.current = next((r for r in self.rows if r.server["enabled"]), row)
-        self.refresh()
-
-    def confirm(self, row, value):
-        row.server["confirmed"] = value
         self.refresh()
 
     def change(self, key, col, value):
@@ -718,7 +708,8 @@ class Settings(QDialog):
 
     def refresh_fields(self, current, editing):
         recorded = set(self.config["record"])
-        shared = recorded.intersection(current["share"]) if current else set()
+        # Keep saved choices in the model, but don't show disabled checks as active grants.
+        shared = recorded.intersection(current["share"]) if editing else set()
         partial = []
         for key, fields in prefs.OPTIONS.items():
             for box, selected, column in ((self.record[key], recorded, "Record"),
@@ -749,6 +740,8 @@ class Settings(QDialog):
             self.restore_online = False
         self.online.setEnabled(can_share)
         online = self.online.isChecked()
+        if self.game and self.step == self.SHARE:
+            self.save.setText("Next →" if online else "Continue without sharing →")
         active = candidates if online else []
         current = self.current.server if self.current else None
         editing = bool(current and (online or not can_share) and current["enabled"])
@@ -759,10 +752,6 @@ class Settings(QDialog):
             enabled = online and item["enabled"] and prefs.has_selection(item)
             error = ""
             name = f"destination {i}"
-            if not enabled or "log" not in item["share"]:
-                item["confirmed"] = False
-            elif not item["confirmed"]:
-                errors.append(f"Confirm battle logs for destination {i}.")
             if enabled:
                 try:
                     url = prefs.endpoint(item["url"])
@@ -797,7 +786,7 @@ class Settings(QDialog):
         elif not active:
             summary = "Local only. Nothing will be sent."
         elif errors:
-            summary = "Review each enabled destination and confirm any battle log sharing."
+            summary = "Check the highlighted destination addresses."
         else:
             summary = "New matches will go to " + ", ".join(targets) + ". No past matches."
         if active:
@@ -806,14 +795,15 @@ class Settings(QDialog):
         if self.resume is not None and not self.resume.isChecked():
             summary = "Recording and sharing will stay paused."
         self.summary.setText(summary)
-        if self.game and not online:
-            if not any(box.isChecked() for box in self.record.values()):
+        if not online:
+            if self.game and not any(box.isChecked() for box in self.record.values()):
                 self.sharing_note.setText("Recording is off. Go back to select data to record before sharing.")
             elif not can_share:
                 self.sharing_note.setText("Sharing is off. Select an option below to share it with both names, "
                                           "match ID, queue, format, game version, capture method, timing, result and end reason.")
             else:
-                self.sharing_note.setText("Sharing is off. Your matches stay on this device.")
+                self.sharing_note.setText("Sharing is off. Select “Enable sharing” to review saved fields and "
+                                          "destinations. Until then, matches stay on this device.")
 
         issue = ""
         if not self.game and self.config["terms"] != prefs.TERMS:
@@ -1004,8 +994,34 @@ def reveal_dialog(dialog):
     dialog.activateWindow()
 
 
+def mac_menu_bar_only():
+    """Make this running QApplication an accessory without modifying Python.app."""
+    import ctypes
+    objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    ptr = ctypes.c_void_p
+    objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    objc.objc_getClass.restype = objc.sel_registerName.restype = ptr
+    # objc_msgSend needs the exact signature of each method on Apple Silicon.
+    shared = ctypes.CFUNCTYPE(ptr, ptr, ptr)(("objc_msgSend", objc))
+    policy = ctypes.CFUNCTYPE(ctypes.c_bool, ptr, ptr, ctypes.c_long)(("objc_msgSend", objc))
+    application = shared(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+    policy(application, objc.sel_registerName(b"setActivationPolicy:"), 1)  # Accessory
+
+
+def connect_tray_menu(tray, menu, open_settings):
+    if sys.platform == "darwin":
+        # Qt 6.8's native menu tracking callback calls clickCount on macOS
+        # system events, which aborts the process. Handle button clicks instead.
+        tray.activated.connect(lambda reason: menu.popup(QCursor.pos()))
+    else:
+        tray.setContextMenu(menu)
+        tray.activated.connect(lambda reason: open_settings() if reason == QSystemTrayIcon.Trigger else None)
+
+
 def run_tray(args, monitor, health):
     gui = app()
+    if sys.platform == "darwin" and gui.platformName() == "cocoa":
+        mac_menu_bar_only()
     gui.setQuitOnLastWindowClosed(False)
     lock = QLockFile(str(HOME / "tray.lock"))
     lock.setStaleLockTime(0)
@@ -1015,7 +1031,6 @@ def run_tray(args, monitor, health):
         return 0
     tray = QSystemTrayIcon(gui.windowIcon())
     menu = QMenu()
-    tray.setContextMenu(menu)
     status = Status()
     menu.addSection(gui.windowIcon(), "cbrew Tracker")
     summary = menu.addAction("Checking installation…")
@@ -1123,7 +1138,7 @@ def run_tray(args, monitor, health):
     quit_action.triggered.connect(gui.quit)
     menu.addAction(quit_action)
     updates.message.connect(lambda text: notify(text) if text.startswith("Update available") else None)
-    tray.activated.connect(lambda reason: open_settings() if reason == QSystemTrayIcon.Trigger else None)
+    connect_tray_menu(tray, menu, open_settings)
     tray.show()
     if not QSystemTrayIcon.isSystemTrayAvailable():
         QTimer.singleShot(0, open_settings)

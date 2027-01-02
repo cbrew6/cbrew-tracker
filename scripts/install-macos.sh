@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-PY=$(find_python) || exit 1
+PY=${PTCGL_INSTALL_PYTHON:-$(find_python)} || exit 1
 
 if [ -z "$GAME_HINT" ] && [ -f "$RECEIPT" ]; then
     GAME_HINT=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("game_data",""))' "$RECEIPT" 2>/dev/null || true)
@@ -43,11 +43,9 @@ if [ ! -f "$BUILD/CbrewTracker.dll" ]; then
     exit 1
 fi
 
-"$PY" "$HERE/deploy.py" --verify
-"$PY" "$HERE/gui_runtime.py"
 step "Review tracker settings. Setup waits for the game and updater to close."
 step "Signing changes can trigger Keychain prompts. Only allow access if you trust this game."
-"$PY" "$HERE/desktop.py" --setup "$DATA" || { fail "Setup cancelled or unavailable."; exit 1; }
+"$PY" -I "$HERE/gui_runtime.py" --setup "$DATA" || { fail "Setup cancelled or unavailable."; exit 1; }
 DATA=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["game_data"])' "$PTCGL_DATA/setup-pending.json")
 detail "Game data: $DATA"
 "$PY" "$HERE/modinstall.py" --preflight "$DATA"

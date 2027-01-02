@@ -30,7 +30,8 @@ class Release(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        base = Path(temp.name)
+        # macOS /var is a symlink. Use a real path for the battle log containment check.
+        base = Path(temp.name).resolve()
         self.home = home = base / "tracker"
         home.mkdir()
         self.data = base / "Game_Data"

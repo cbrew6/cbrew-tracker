@@ -72,7 +72,8 @@ class SharingMatrix(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        # macOS /var is a symlink. Use a real path for the battle log containment check.
+        home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         stack.enter_context(patch.multiple(prefs, HOME=home, CONFIG=home / "preferences.json",
                                            LEGACY=home / "submit.json", LEASE=home / "capture.txt"))
         stack.enter_context(patch.multiple(submit, HOME=home, DB=home / "matches.sqlite"))
@@ -146,7 +147,7 @@ class SharingMatrix(unittest.TestCase):
             with self.subTest(case=mid, record=record, share=share):
                 config = dict(version=2, terms=prefs.TERMS, online=bool(share), daily=False,
                               paused=False, startup=False, record=record, servers=[
-                                  dict(url=prefs.DEFAULT, share=share, confirmed="log" in share,
+                                  dict(url=prefs.DEFAULT, share=share, confirmed=not reviewed and "log" in share,
                                        enabled=True, live=bool(share))])
                 if not reviewed and "log" in share and "result" not in share:
                     with self.assertRaises(ValueError):

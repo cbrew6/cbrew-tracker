@@ -75,7 +75,7 @@ class DesktopUI(unittest.TestCase):
         w.save.click()
         self.assertEqual(w.result(), ui.QDialog.Accepted)
 
-    def test_setup_navigation_and_consent(self):
+    def test_setup_navigation_and_sharing(self):
         w = self.dialog()
         self.assertEqual(w.step, w.GAME)
         self.assertFalse(w.back.isVisible())
@@ -98,10 +98,9 @@ class DesktopUI(unittest.TestCase):
         self.advance_to(w, w.SHARE)
         self.assertTrue(w.share["log"].isVisible())
         self.assertFalse(w.record["log"].isVisible())
-        self.assertFalse(w.save.isEnabled())
-        w.save.click()
-        self.assertEqual(w.step, w.SHARE)
-        w.rows[0].consent.click()
+        self.assertEqual(w.rows[0].frame.findChildren(ui.QCheckBox), [w.rows[0].enabled])
+        self.assertTrue(any(item.isVisible() and "card draws" in item.text()
+                            for item in w.findChildren(ui.QLabel)))
         self.assertTrue(w.save.isEnabled())
         self.advance_to(w, w.STARTUP)
         self.assertTrue(w.preferences.isVisible())
@@ -113,13 +112,13 @@ class DesktopUI(unittest.TestCase):
         self.assertEqual(w.review_values[4].text(), "Off")
         w.back.click()
         w.back.click()
-        self.assertTrue(w.rows[0].consent.isChecked())
+        self.assertTrue(w.share["log"].isChecked())
         w.online.click()
-        self.assertFalse(w.rows[0].consent.isChecked())
         self.advance_to(w, w.REVIEW)
         self.assertEqual(w.review_values[2].text(), "Off")
         self.complete(w)
         pending = ui.prefs.validate(ui.prefs.read(self.home / "setup-pending.json"))
+        self.assertFalse(pending["servers"][0]["confirmed"])
         for key in ("online", "daily", "startup"):
             self.assertFalse(pending[key])
         self.assertFalse(ui.prefs.CONFIG.exists())
@@ -158,8 +157,6 @@ class DesktopUI(unittest.TestCase):
         w.terms.click()
         for step in range(len(w.STEPS)):
             self.advance_to(w, step)
-            if step == w.SHARE:
-                w.rows[0].consent.click()
             self.app.processEvents()
             self.assertEqual(w.area.horizontalScrollBar().maximum(), 0)
             self.assertEqual(sum(page.isVisible() for page in w.pages), 1)
@@ -183,7 +180,8 @@ class DesktopUI(unittest.TestCase):
         setup.reject()
         self.assertEqual(ui.prefs.load(), config)
         setup = self.dialog()
-        setup.terms.click()
+        self.sharing_page(setup)
+        self.assertTrue(setup.online.isChecked())
         self.complete(setup)
         self.assertTrue(ui.prefs.read(self.home / "setup-pending.json")["daily"])
         self.assertEqual(ui.prefs.load(), config)
@@ -203,15 +201,13 @@ class DesktopUI(unittest.TestCase):
             w.record[key].click()
         self.advance_to(w, w.SHARE)
         self.assertTrue(all(box.isEnabled() and box.isChecked() for box in w.share.values()))
-        w.rows[0].consent.click()
         self.complete(w)
         saved = ui.prefs.read(self.home / "setup-pending.json")
         self.assertEqual(set(saved["servers"][0]["share"]), set(ui.prefs.FIELDS))
 
-    def test_restore_after_clearing_all_requires_new_log_consent(self):
+    def test_restore_log_after_clearing_all_respects_sharing_switch(self):
         w = self.dialog()
         self.sharing_page(w)
-        w.rows[0].consent.click()
         w.back.click()
         for box in w.record.values():
             box.click()
@@ -222,8 +218,7 @@ class DesktopUI(unittest.TestCase):
         self.advance_to(w, w.SHARE)
         self.assertTrue(w.online.isChecked())
         self.assertTrue(w.share["log"].isChecked())
-        self.assertFalse(w.rows[0].consent.isChecked())
-        self.assertFalse(w.save.isEnabled())
+        self.assertTrue(w.save.isEnabled())
         w.online.click()
         w.back.click()
         w.record["log"].click()
@@ -268,7 +263,6 @@ class DesktopUI(unittest.TestCase):
         w = self.dialog()
         self.sharing_page(w)
         first = w.rows[0]
-        first.consent.click()
         w.add()
         second = w.rows[1]
         second.url.insert(first.url.text())
@@ -276,11 +270,9 @@ class DesktopUI(unittest.TestCase):
         self.assertIn("already", second.error.text())
         second.url.selectAll()
         second.url.insert("https://example.org/test")
-        second.consent.click()
         self.assertTrue(w.save.isEnabled())
         second.url.insert("2")
-        self.assertFalse(second.consent.isChecked())
-        self.assertTrue(first.consent.isChecked())
+        self.assertTrue(w.save.isEnabled())
         w.share["log"].click()
         self.assertFalse(w.share["log"].isChecked())
         first.edit.click()
@@ -292,7 +284,7 @@ class DesktopUI(unittest.TestCase):
         self.assertFalse(w.share["deckinfo"].isEnabled())
         first.enabled.click()
         self.assertIs(w.current, second)
-        self.assertFalse(first.consent.isChecked())
+        self.assertFalse(first.server["enabled"])
         first.remove.click()
         second.remove.click()
         self.assertFalse(w.online.isChecked())
@@ -342,9 +334,6 @@ class DesktopUI(unittest.TestCase):
                 for key in fields:
                     if key in recorded and key not in requested:
                         w.share[key].click()
-                if "log" in requested:
-                    self.assertFalse(w.save.isEnabled())
-                    w.rows[0].consent.click()
                 if not requested:
                     self.assertFalse(w.online.isChecked())
                     self.assertFalse(w.online.isEnabled())
@@ -368,7 +357,6 @@ class DesktopUI(unittest.TestCase):
         for option in w.share.values():
             option.click()
         self.assertFalse(w.online.isChecked())
-        self.assertFalse(w.rows[0].consent.isChecked())
         self.complete(w)
         saved = ui.prefs.read(self.home / "setup-pending.json")
         ui.prefs.write(ui.prefs.CONFIG, saved)
@@ -382,8 +370,6 @@ class DesktopUI(unittest.TestCase):
         self.assertFalse(w.online.isChecked())
         w.share["log"].click()
         self.assertTrue(w.online.isChecked())
-        self.assertFalse(w.save.isEnabled())
-        w.rows[0].consent.click()
         self.assertTrue(w.save.isEnabled())
 
     def test_empty_destination_does_not_stop_another_destination(self):
@@ -406,39 +392,53 @@ class DesktopUI(unittest.TestCase):
     def test_upgrade_cancel_and_small_window(self):
         ui.prefs.write(ui.prefs.LEGACY, dict(key="a"*64, enabled=True))
         w = self.dialog()
-        self.assertFalse(w.online.isChecked())
-        self.assertTrue(all(box.isChecked() and not box.isEnabled() for box in w.share.values()))
+        self.assertTrue(w.online.isChecked())
+        self.assertTrue(all(box.isChecked() and box.isEnabled() for box in w.share.values()))
+        self.assertTrue(w.rows[0].enabled.isChecked())
         w.resize(550, 600)
         self.sharing_page(w)
         self.app.processEvents()
         self.assertEqual(w.area.horizontalScrollBar().maximum(), 0)
         self.assertTrue(w.save.isVisible())
+        w.online.click()
         w.add()
         self.assertFalse(w.rows[0].enabled.isChecked())
         w.reject()
         self.assertFalse((self.home / "setup-pending.json").exists())
         self.assertFalse(ui.prefs.CONFIG.exists())
 
-    def test_reinstall_offline_defaults_preserve_choices_and_require_consent(self):
+    def test_reinstall_preselects_all_without_changing_live_choices(self):
         draft = ui.prefs.draft()
         draft.update(terms=ui.prefs.TERMS, online=False, record=["result", "log", "decklist"])
         draft["servers"][0].update(share=[])
         draft["servers"].append(dict(url="https://example.org/send", enabled=True,
                                      share=["result", "decklist"], confirmed=False))
-        ui.prefs.write(ui.prefs.CONFIG, ui.prefs.prepare(draft, None))
+        ui.prefs.write(ui.prefs.CONFIG, ui.prefs.review(draft, None))
         w = self.dialog()
-        self.assertFalse(w.online.isChecked())
-        self.assertTrue(w.share["log"].isChecked())
-        self.assertEqual(w.share["deckinfo"].checkState(), ui.Qt.PartiallyChecked)
-        self.assertEqual(w.servers[1]["share"], ["result", "decklist"])
         self.sharing_page(w)
-        w.online.click()
-        self.assertFalse(w.save.isEnabled())
-        self.assertFalse(w.rows[0].consent.isChecked())
-        w.rows[0].consent.click()
-        self.assertTrue(w.save.isEnabled())
+        self.assertTrue(w.online.isChecked())
+        self.assertTrue(all(box.isChecked() for box in w.record.values()))
+        for row in w.rows:
+            w.select(row)
+            self.assertTrue(all(box.checkState() == ui.Qt.Checked for box in w.share.values()))
+            self.assertTrue(w.save.isEnabled())
         w.reject()
         self.assertEqual(ui.prefs.load(), draft)
+
+    def test_setup_restores_dialga_when_no_destinations_are_enabled(self):
+        c = ui.prefs.draft()
+        c.update(terms=ui.prefs.TERMS, online=False, servers=[], record=[])
+        ui.prefs.write(ui.prefs.CONFIG, ui.prefs.review(c, None))
+        w = self.dialog()
+        self.sharing_page(w)
+        self.assertTrue(w.online.isChecked())
+        self.assertEqual(w.current.server["url"], ui.prefs.DEFAULT)
+        self.assertEqual(w.current.server["share"], list(ui.prefs.FIELDS))
+        self.assertTrue(w.save.isEnabled())
+        w.online.click()
+        self.complete(w)
+        self.assertFalse(ui.prefs.read(self.home / "setup-pending.json")["online"])
+        self.assertEqual(ui.prefs.load(), c)
 
     def test_legacy_partial_deck_and_automatic_result_on_review(self):
         for part in ("decklist", "deckinfo"):
@@ -476,6 +476,17 @@ class DesktopUI(unittest.TestCase):
                 for fields in (saved["record"], saved["servers"][0]["share"]):
                     self.assertEqual(set(fields), {"result", "decklist", "deckinfo"})
 
+    def test_mac_tray_avoids_native_menu_tracking(self):
+        from unittest.mock import Mock
+        tray, menu, settings = Mock(), Mock(), Mock()
+        with patch.object(sys, "platform", "darwin"), patch.object(ui, "QCursor") as cursor:
+            ui.connect_tray_menu(tray, menu, settings)
+            tray.setContextMenu.assert_not_called()
+            activate = tray.activated.connect.call_args.args[0]
+            activate(ui.QSystemTrayIcon.Trigger)
+            menu.popup.assert_called_once_with(cursor.pos.return_value)
+            settings.assert_not_called()
+
     def test_tray_quit_and_uninstall_confirmation(self):
         config = ui.prefs.draft()
         config.update(terms=ui.prefs.TERMS, online=False, daily=False)
@@ -493,7 +504,7 @@ class DesktopUI(unittest.TestCase):
             return dialog.result()
 
         def inspect_menu():
-            menu = tray.return_value.setContextMenu.call_args.args[0]
+            menu = connect.call_args.args[1]
             actions = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator()]
             self.assertEqual([a.text() for a in actions], ["Settings", "Quit Tracker"])
             actions[0].trigger()
@@ -504,7 +515,8 @@ class DesktopUI(unittest.TestCase):
             return 0
 
         args = SimpleNamespace(settings=False, quiet=True)
-        with patch.object(ui, "QSystemTrayIcon") as tray, patch.object(ui, "app") as app, \
+        with patch.object(ui, "connect_tray_menu", wraps=ui.connect_tray_menu) as connect, \
+             patch.object(ui, "QSystemTrayIcon") as tray, patch.object(ui, "app") as app, \
              patch.object(ui, "QTimer"), patch.object(ui.Settings, "exec", open_dialog), \
              patch.object(ui.Uninstall, "exec", open_dialog), patch.object(ui.deploy, "remove_installed") as remove:
             app.return_value.windowIcon.return_value = self.app.windowIcon()
@@ -529,6 +541,45 @@ class DesktopUI(unittest.TestCase):
         w.save.click()
         self.assertFalse(ui.prefs.load()["paused"])
         self.assertIsNone(self.dialog(setup=False).resume)
+
+    def test_enable_dialga_during_upgrade_and_reinstall(self):
+        home = self.home
+        ui.prefs.write(ui.prefs.LEGACY, dict(enabled=True, endpoint=ui.prefs.DEFAULT, key="a"*64))
+        with patch.multiple(ui.deploy, HOME=home, BIN=home / "bin", PENDING=home / "setup-pending.json"), \
+             patch.multiple(ui.modinstall, STASH=str(home / "mod"), LOCK=str(home / "lock"),
+                            RECEIPT=str(home / "install.json")), patch.object(ui.modinstall, "_apply"):
+            for _ in range(2):
+                w = self.dialog()
+                self.sharing_page(w)
+                self.assertTrue(w.online.isChecked())
+                self.assertNotIn("without sharing", w.save.text())
+                self.complete(w)
+                ui.deploy.install(str(self.game), ROOT / "mod/dist")
+                saved = ui.prefs.load()
+                self.assertTrue(saved["online"])
+                self.assertTrue(saved["servers"][0]["live"])
+                self.assertTrue(saved["servers"][0]["confirmed"])
+                self.assertEqual(saved["servers"][0]["key"], "a"*64)
+
+    def test_enable_saved_dialga_destination_in_settings(self):
+        config = ui.prefs.draft()
+        config.update(terms=ui.prefs.TERMS, online=False, daily=False)
+        ui.prefs.write(ui.prefs.CONFIG, ui.prefs.review(config, None))
+        w = self.dialog(setup=False)
+        self.assertFalse(w.rows[0].enabled.isChecked())
+        self.assertFalse(any(box.isChecked() for box in w.share.values()))
+        self.assertIn("Enable sharing", w.sharing_note.text())
+        w.online.click()
+        self.assertTrue(w.rows[0].enabled.isChecked())
+        self.assertTrue(all(box.isChecked() for box in w.share.values()))
+        self.assertTrue(w.save.isEnabled())
+        self.assertEqual(ui.prefs.load(), config)
+        w.save.click()
+        saved = ui.prefs.load()
+        self.assertTrue(saved["online"])
+        self.assertTrue(saved["servers"][0]["live"])
+        self.assertTrue(saved["servers"][0]["confirmed"])
+        self.assertEqual(saved["servers"][0]["key"], config["servers"][0]["key"])
 
     def test_reopen_settings(self):
         w = self.dialog()
