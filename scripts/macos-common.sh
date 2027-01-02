@@ -58,7 +58,6 @@ fail() {
     printf '\n'
     printf '%s\n' "$1" | while IFS= read -r line; do printf '  %s\n' "$line"; done
     printf '\n'
-    printf '  Your game was not changed.\n'
     printf '  Details: %s\n' "$PTCGL_LOG"
     log_line "FAIL  $1"
 }
@@ -86,7 +85,7 @@ python_runs() {
     minor=$(printf '%s' "$out" | cut -d. -f2)
     [ "$major" = "3" ] || return 1
     [ -n "$minor" ] || return 1
-    [ "$minor" -ge 9 ] || return 1
+    [ "$minor" -ge 9 ] && [ "$minor" -le 13 ] || return 1
     return 0
 }
 
@@ -119,7 +118,7 @@ find_python() {
     fi
 
     printf '%s\n' \
-        "No Python 3.9 or newer was found on this Mac." \
+        "No compatible Python (3.9 through 3.13) was found on this Mac." \
         "" \
         "  The quickest fix is Apple's own, which needs no download page:" \
         "    xcode-select --install" \
@@ -162,7 +161,7 @@ find_game_data() {
             printf '%s\n' "$candidate/Contents/Resources/Data"; return 0
         fi
         # A folder holding one.
-        for inner in "$candidate"/*.app; do
+        for inner in "$candidate"/Pok*mon*Live.app; do
             if [ -d "$inner/Contents/Resources/Data/Managed" ]; then
                 printf '%s\n' "$inner/Contents/Resources/Data"; return 0
             fi

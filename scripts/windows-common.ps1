@@ -128,7 +128,6 @@ function Write-Fail {
     Write-Host ""
     foreach ($line in ("$Text" -split "`r?`n")) { Write-Host "  $line" }
     Write-Host ""
-    Write-Host "  Your game was not changed."
     Write-Host "  Details: $(Get-PtcglLogPath)"
     Write-Log "FAIL  $Text"
 }
@@ -197,13 +196,13 @@ function Test-PythonRuns {
     #>
     param([string]$Path)
     try {
-        $out = & $Path -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>&1
+        $out = & $Path -c "import sys; sys.exit(1) if sys.maxsize < 2**32 else print('%d.%d' % sys.version_info[:2])" 2>&1
         if ($LASTEXITCODE -ne 0) { return $false }
         # The last non-blank line: a launcher may print something of its own first.
         $line = (("$out" -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)
         $parts = "$line".Trim() -split '\.'
         if ($parts.Count -lt 2) { return $false }
-        return ([int]$parts[0] -eq 3) -and ([int]$parts[1] -ge 9)
+        return ([int]$parts[0] -eq 3) -and ([int]$parts[1] -ge 9) -and ([int]$parts[1] -le 13)
     } catch {
         return $false
     }
@@ -352,7 +351,7 @@ function Find-Python {
 
     # Only reachable from something that is not the installer, so the useful advice is to
     # run the installer - which fetches one - rather than to go and find Python by hand.
-    throw ("No Python 3.9 or newer was found, and only the installer fetches one." +
+    throw ("No x64 Python 3.9 through 3.13 was found, and only the installer fetches one." +
            "`n  Run Install-Windows.cmd; it sets up Python for you if you have not got it.")
 }
 

@@ -2,9 +2,7 @@
 """Is the tracker still actually installed in the game?
 
 Every game update replaces the app, which removes the two assemblies and both manifest
-entries. The game then launches and plays perfectly normally and records nothing. This turns
-that into something loud: the watcher calls it on a timer, repairs what it can, and opens
-an alert page for what it cannot.
+entries. The game then launches and plays perfectly normally and records nothing. The watcher reports problems to the tray.
 
 Checks the copy the installer actually wrote (recorded in ~/.ptcgl-tracker/install.json)
 rather than re-guessing where the game lives.
@@ -31,12 +29,6 @@ ASSEMBLIES = ("CbrewTracker.dll", "0Harmony.dll")
 # name rather than counted, so an install that lost one cannot pass, and a failure can say
 # which one has gone - the only part anybody can act on.
 REQUIRED_HOOKS = ("OnMatchCreation", "StartVersusScene", "LoadEndBattleScreen")
-
-# Bootstrap catches this one's failure on purpose - a game update that moves the
-# season-rank types costs live Elo and must not take match capture down with it - so it is
-# reported here and never failed on.
-ELO_HOOK = "UpdateInfoCache"
-
 
 def _when(text):
     """One of the ISO stamps the mod and the installer write, as a datetime, or None."""
@@ -96,7 +88,7 @@ def check():
            "hooks": None, "hooks_at": None, "hooks_confirmed": None, "note": None}
 
     receipt = _receipt()
-    if not receipt or not receipt.get("game_data"):
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("game_data"), str) or not receipt["game_data"]:
         out["problems"].append(
             "No install receipt found. Run the installer once to set the tracker up.")
         return out
@@ -121,7 +113,7 @@ def check():
     try:
         with open(os.path.join(data, "ScriptingAssemblies.json"), encoding="utf-8") as fh:
             names = json.load(fh).get("names", [])
-        if not all(d in names for d in ASSEMBLIES):
+        if not all(names.count(d) == 1 for d in ASSEMBLIES):
             out["problems"].append(
                 "ScriptingAssemblies.json no longer lists the tracker's assemblies.")
     except (OSError, ValueError):
@@ -130,7 +122,7 @@ def check():
     try:
         with open(os.path.join(data, "RuntimeInitializeOnLoads.json"), encoding="utf-8") as fh:
             root = json.load(fh).get("root", [])
-        if not any(e.get("assemblyName") == "CbrewTracker" for e in root):
+        if sum(e.get("assemblyName") == "CbrewTracker" for e in root) != 1:
             out["problems"].append(
                 "RuntimeInitializeOnLoads.json no longer starts the tracker, so the "
                 "game will not load it.")
@@ -157,9 +149,7 @@ def check():
                         "The game's signature no longer matches its contents, so macOS "
                         "may refuse to launch it.")
             except Exception:
-                # Could not run codesign at all. Not evidence of a problem, and inventing
-                # one here would send the watcher into a repair loop it cannot win.
-                pass
+                out["problems"].append("Could not verify the game's signature.")
 
     out["installed"] = not out["problems"]
 
@@ -195,9 +185,6 @@ def check():
                     + ", ".join(missing) + ". A game update moved what it patches, so "
                     "matches will record incompletely or not at all. This needs a newer "
                     "build of the tracker - putting the same one back cannot fix it.")
-            elif ELO_HOOK not in patched:
-                out["note"] = ("Installed and recording matches. The season-rank hook did "
-                               "not attach, so live Elo is not being captured.")
             else:
                 out["note"] = "Installed, and every hook attached on the last launch."
 
@@ -247,177 +234,6 @@ def repairable(status):
         return False
     return bool(status["problems"]) and all(
         any(sig in problem for sig in _REPAIRABLE) for problem in status["problems"])
-
-
-ALERT_PATH = os.path.join(DATA, "tracker-alert.html")
-
-# What the page can say. A game update breaks the install in a way the watcher repairs by
-# itself, so "nothing is being recorded" and "you have to go and fix this" are two different
-# pieces of news, and the page has to keep them apart. Telling everybody to re-run the
-# installer would be wrong for the commonest breakage there is - and it is advice people act
-# on, long after the tracker has put itself back.
-PENDING, MANUAL, RESOLVED = "pending", "manual", "resolved"
-
-# The page is a file, and whoever reads it is looking at a browser tab opened minutes ago.
-# PENDING resolves itself within a couple of minutes of the game closing, so that tab must
-# not still be giving the old instructions once it has.
-_REFRESH = {PENDING: 30, MANUAL: 60, RESOLVED: 600}
-
-_COPY = {
-    PENDING: {
-        "tone": "alarm",
-        "badge": "Not recording",
-        "head": "Your matches are not being tracked",
-        "lead": "A game update removed the tracker, which is what every game update does. "
-                "The game still runs normally, which is exactly why this is easy to miss. "
-                "<b>You do not need the installer for this one</b> - the tracker keeps a "
-                "copy of itself on this machine and puts it back on its own.",
-        "steps_head": "What to do",
-        "steps": ["Quit Pok&eacute;mon TCG Live.",
-                  "Leave it a couple of minutes. The tracker cannot write into the game "
-                  "folder while the game is running, which is the only thing it is "
-                  "waiting for.",
-                  "Start the game again. This page says when that is done, so there is "
-                  "nothing to watch for."],
-        "foot": "Nothing is recorded in the meantime, including any match played before "
-                "the game is closed. If this turns out not to be repairable after all, "
-                "this page changes to say so.",
-    },
-    MANUAL: {
-        "tone": "alarm",
-        "badge": "Not recording",
-        "head": "Your matches are not being tracked",
-        "lead": "The game still runs normally, which is exactly why this is easy to miss. "
-                "Nothing is being recorded until this is fixed - and this is one the "
-                "tracker could not put right on its own.",
-        "steps_head": "How to fix it",
-        "steps": ["Quit Pok&eacute;mon TCG Live if it is open.",
-                  "Run <code>{installer}</code> again - the same file you used to set "
-                  "this up.",
-                  "Start the game, play a match, and this page will stop appearing."],
-        "foot": "A game update removes the tracker every time, and the tracker normally "
-                "puts itself back within a couple of minutes of the game closing - you "
-                "would never see this page for that. Something here needed a hand: usually "
-                "the game moved, or a new version of the tracker is needed.",
-    },
-    RESOLVED: {
-        "tone": "ok",
-        "badge": "Recording again",
-        "head": "The tracker is back",
-        "lead": "{how} There is nothing further to do, and no installer was involved.",
-        "steps_head": "One thing left",
-        "steps": ["Start Pok&eacute;mon TCG Live - or restart it if it is open, because "
-                  "the game only loads the tracker at launch."],
-        "foot": "Matches played while it was missing were not recorded, and there is no "
-                "way to recover those. Everything from here on is.",
-    },
-}
-
-_HOW = {
-    True: "A game update had removed it. It has been put back from the copy kept on this "
-          "machine.",
-    False: "Whatever was wrong with the install has been put right.",
-}
-
-_ALERT = """<title>{title}</title>
-<meta http-equiv="refresh" content="{refresh}">
-<style>
-:root{{--ground:#FBF4F2;--card:#FFFFFF;--ink:#1A1113;--ink-2:#5B4A4E;
-  --alarm:#B03350;--ok:#2F7D5B;--line:#E7D5D8}}
-@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{
-  --ground:#170F11;--card:#211619;--ink:#F3E9EB;--ink-2:#B49CA2;
-  --alarm:#F0748E;--ok:#63C295;--line:#3A272C}}}}
-:root[data-theme="dark"]{{--ground:#170F11;--card:#211619;--ink:#F3E9EB;
-  --ink-2:#B49CA2;--alarm:#F0748E;--ok:#63C295;--line:#3A272C}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--ground);color:var(--ink);
-  font-family:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;line-height:1.6}}
-.wrap{{max-width:640px;margin:0 auto;padding:56px 24px 80px}}
-.badge{{display:inline-block;background:var(--{tone});color:#fff;font-size:11px;
-  font-weight:700;letter-spacing:.12em;text-transform:uppercase;
-  padding:5px 11px;border-radius:2px}}
-h1{{font-size:clamp(26px,5vw,38px);letter-spacing:-.02em;margin:18px 0 8px;
-  text-wrap:balance}}
-p.lead{{color:var(--ink-2);margin:0 0 26px;font-size:16px}}
-.card{{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--alarm);
-  border-radius:3px;padding:18px 20px;margin:0 0 14px}}
-.card h2{{font-size:12px;letter-spacing:.08em;text-transform:uppercase;
-  color:var(--alarm);margin:0 0 8px}}
-.card p{{margin:0;white-space:pre-wrap}}
-.fix{{background:var(--card);border:1px solid var(--line);border-radius:3px;
-  padding:20px;margin-top:26px}}
-.fix h2{{font-size:13px;letter-spacing:.06em;text-transform:uppercase;margin:0 0 10px}}
-.fix ol{{margin:0;padding-left:20px}}
-.fix li{{margin:7px 0}}
-code{{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:13px;
-  background:var(--ground);border:1px solid var(--line);padding:2px 6px;border-radius:2px}}
-footer{{margin-top:26px;color:var(--ink-2);font-size:13px}}
-</style>
-<div class="wrap">
-<span class="badge">{badge}</span>
-<h1>{head}</h1>
-<p class="lead">{lead}</p>
-{problems}
-<div class="fix">
-<h2>{steps_head}</h2>
-<ol>{steps}</ol>
-</div>
-<footer>{foot}</footer>
-</div>
-"""
-
-
-def alert_html(status, mode=MANUAL, repaired=False):
-    """A standalone page saying whether anything is being recorded, and what to do about it.
-
-    `mode` is the difference between the three things this can be: a breakage the watcher is
-    already dealing with (PENDING), one that needs the person (MANUAL), and the news that it
-    is over (RESOLVED). They are one page rather than three because it is one *file*, and a
-    browser tab may already be showing it - that tab has to be able to become the next thing
-    the page says.
-    """
-    import html as _html
-
-    copy = _COPY[mode]
-    if mode == RESOLVED:
-        cards = ""
-        lead = copy["lead"].format(how=_HOW[bool(repaired)])
-    else:
-        cards = "".join(
-            f'<div class="card"><h2>Problem</h2><p>{_html.escape(p)}</p></div>'
-            for p in status.get("problems") or [])
-        cards = cards or '<div class="card"><p>Unknown problem.</p></div>'
-        lead = copy["lead"]
-
-    installer = "Install-Windows.cmd" if os.name == "nt" else "Install-macOS.command"
-    steps = "".join("<li>%s</li>" % s.format(installer=_html.escape(installer))
-                    for s in copy["steps"])
-    return _ALERT.format(
-        title=copy["head"], refresh=_REFRESH[mode], tone=copy["tone"], badge=copy["badge"],
-        head=copy["head"], lead=lead, problems=cards, steps_head=copy["steps_head"],
-        steps=steps, foot=copy["foot"])
-
-
-def write_alert(status, path=ALERT_PATH, mode=MANUAL, repaired=False):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(alert_html(status, mode, repaired))
-    os.replace(tmp, path)
-    return path
-
-
-def clear_alert(path=ALERT_PATH, repaired=False):
-    """Turn a standing alert into the news that it is over. Returns the path, or None.
-
-    Only ever rewrites a page that is already there: somebody has that tab open and the
-    instructions on it are now wrong. It does not *create* one, because a page nobody asked
-    for saying everything is fine is pure noise - and for the same reason it is never opened
-    in a browser. The tab refreshes into it by itself.
-    """
-    if not os.path.exists(path):
-        return None
-    return write_alert({"problems": []}, path, RESOLVED, repaired)
 
 
 def main():

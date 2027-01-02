@@ -34,9 +34,11 @@ is subtly a different install, so there is exactly one implementation.
 import argparse
 import contextlib
 import datetime
+import filecmp
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -135,7 +137,7 @@ def game_binary(game_data):
                 name = plistlib.load(fh).get("CFBundleExecutable")
         except (OSError, ValueError):
             return None
-        if not name:
+        if not isinstance(name, str) or not name or os.path.basename(name) != name or name in (".", ".."):
             return None
         return os.path.join(bundle, "Contents", "MacOS", name)
 
@@ -181,8 +183,10 @@ def game_running(game_data):
         updaters = os.path.join(install, "Updater")
         try:
             versions = os.listdir(updaters)
-        except OSError:
+        except FileNotFoundError:
             versions = []               # no updater folder: nothing of it can be running
+        except OSError:
+            return True
         for version in versions:
             updater = os.path.join(updaters, version, "Updater.exe")
             if os.path.isfile(updater) and _locked(updater):
@@ -314,6 +318,15 @@ def register(game_data):
     # names[] and types[] are parallel arrays and must stay the same length.
     dirty = False
     for dll in ASSEMBLIES:
+        # Preserve unrelated entries and keep the parallel type array aligned.
+        while sa["names"].count(dll) > 1:
+            idx = sa["names"].index(dll)
+            sa["names"].pop(idx)
+            sa["types"].pop(idx)
+            dirty = True
+        if dll in sa["names"] and sa["types"][sa["names"].index(dll)] != SCRIPTING_TYPE:
+            sa["types"][sa["names"].index(dll)] = SCRIPTING_TYPE
+            dirty = True
         if dll not in sa.get("names", []):
             sa.setdefault("names", []).append(dll)
             sa.setdefault("types", []).append(SCRIPTING_TYPE)
@@ -321,13 +334,15 @@ def register(game_data):
             dirty = True
     if dirty:
         _write_json(sa_path, sa)
+        if not changed:
+            changed.append("normalized assembly registrations")
 
     ri_path = os.path.join(game_data, "RuntimeInitializeOnLoads.json")
     with open(ri_path, encoding="utf-8") as fh:
         ri = json.load(fh)
     root = ri.setdefault("root", [])
-    if not any(e.get("assemblyName") == "CbrewTracker" for e in root):
-        root.append(dict(RUNTIME_ENTRY))
+    if [e for e in root if e.get("assemblyName") == "CbrewTracker"] != [RUNTIME_ENTRY]:
+        ri["root"] = [e for e in root if e.get("assemblyName") != "CbrewTracker"] + [dict(RUNTIME_ENTRY)]
         _write_json(ri_path, ri)
         changed.append("Bootstrap.Init -> RuntimeInitializeOnLoads")
 
@@ -384,6 +399,8 @@ def reseal(game_data, log=lambda _m: None):
                 "the game's entitlements could not be read (%s), and re-signing without "
                 "them would stop the game launching at all. Nothing was re-signed." % exc)
 
+    if not entitlements and os.path.isfile(os.path.join(game_data, "Managed", "TPCI.RainierClient.dll")):
+        raise RuntimeError("Game entitlements are empty. Signing cancelled.")
     argv = ["codesign", "--force", "--sign", "-"]
     tmp = None
     if entitlements:
@@ -484,6 +501,9 @@ def foreign_installs(game_data):
     """
     ours = set(n[: -len(".dll")] for n in ASSEMBLIES)
     found = set()
+    # The original release can leave its DLL behind after a partial manifest reset.
+    if os.path.isfile(os.path.join(game_data, "Managed", "PtcglTracker.dll")):
+        found.add("PtcglTracker")
 
     try:
         with open(os.path.join(game_data, "ScriptingAssemblies.json"), encoding="utf-8") as fh:
@@ -507,22 +527,89 @@ def foreign_installs(game_data):
     return sorted(found)
 
 
-def remove(game_data, names, log=lambda _m: None):
-    """Delete `names` from the game and unregister them, then put the seal back."""
-    with _exclusive():
-        changed = []
-        managed = os.path.join(game_data, "Managed")
-        for name in names:
-            path = os.path.join(managed, name + ".dll")
-            if os.path.isfile(path):
+def preflight(game_data):
+    if app_bundle(game_data):
+        binary = game_binary(game_data)
+        if not binary or not os.path.isfile(binary):
+            raise ValueError("Game executable missing from the application bundle.")
+    if game_running(game_data):
+        raise RepairDeferred("Close the game and its updater before continuing.")
+    if not os.path.isdir(os.path.join(game_data, "Managed")) or os.path.islink(os.path.join(game_data, "Managed")):
+        raise ValueError("The game data folder is incomplete.")
+    for name in ("ScriptingAssemblies.json", "RuntimeInitializeOnLoads.json"):
+        with open(os.path.join(game_data, name), encoding="utf-8") as fh:
+            obj = json.load(fh)
+        if not isinstance(obj, dict):
+            raise ValueError("Invalid game manifest: " + name)
+        if name.startswith("Scripting"):
+            if (not isinstance(obj.get("names"), list) or not isinstance(obj.get("types"), list)
+                    or len(obj["names"]) != len(obj["types"])
+                    or not all(isinstance(n, str) for n in obj["names"])):
+                raise ValueError("Invalid game assembly list. Repair the game first.")
+        elif not isinstance(obj.get("root"), list) or not all(
+                isinstance(e, dict) for e in obj["root"]):
+            raise ValueError("Invalid game startup list. Repair the game first.")
+
+
+@contextlib.contextmanager
+def changes(game_data, names):
+    """Undo partial writes using this version's originals, never old install backups."""
+    if any(not re.fullmatch(r"(?:0Harmony|(?:CbrewTracker|PtcglTracker)[A-Za-z0-9_.-]*)", n)
+           for n in names):
+        raise ValueError("Unrecognized tracker component.")
+    paths = [os.path.join(game_data, n) for n in
+             ("ScriptingAssemblies.json", "RuntimeInitializeOnLoads.json")]
+    paths += [os.path.join(game_data, "Managed", n + ".dll") for n in names]
+    bundle = app_bundle(game_data)
+    if bundle:
+        paths.extend([game_binary(game_data), os.path.join(bundle, "Contents", "_CodeSignature", "CodeResources")])
+    originals = {}
+    for path in paths:
+        if os.path.islink(path):
+            raise ValueError("Cannot replace a linked game file.")
+        if os.path.isfile(path):
+            with open(path, "rb") as fh:
+                originals[path] = (fh.read(), os.stat(path).st_mode)
+    try:
+        yield
+    except Exception:
+        for path in paths:
+            if path in originals:
+                data, mode = originals[path]
+                if os.path.isfile(path):
+                    with open(path, "rb") as fh:
+                        if fh.read() == data:
+                            continue
+                with open(path + ".ptcgl-restore", "wb") as fh:
+                    fh.write(data)
+                os.chmod(path + ".ptcgl-restore", mode)
+                os.replace(path + ".ptcgl-restore", path)
+            elif os.path.isfile(path):
                 os.remove(path)
-                changed.append("deleted %s.dll" % name)
-        changed += unregister(game_data, names)
-        if changed:
-            for line in changed:
-                log("  %s" % line)
-            reseal(game_data, log=log)
-        return changed
+        raise
+
+
+def _remove(game_data, names):
+    changed = unregister(game_data, names)
+    for name in names:
+        path = os.path.join(game_data, "Managed", name + ".dll")
+        if os.path.isfile(path):
+            os.remove(path)
+            changed.append("deleted %s.dll" % name)
+    return changed
+
+
+def remove(game_data, names, log=lambda _m: None):
+    with _exclusive():
+        preflight(game_data)
+        names = set(names) | set(foreign_installs(game_data))
+        if not known_harmony(game_data, STASH):
+            names.discard("0Harmony")
+        with changes(game_data, names):
+            changed = _remove(game_data, names)
+            if changed:
+                reseal(game_data, log=log)
+            return changed
 
 
 def apply(game_data, source=None, log=lambda _m: None):
@@ -536,10 +623,28 @@ def apply(game_data, source=None, log=lambda _m: None):
         return _apply(game_data, source, log)
 
 
+def known_harmony(game_data, source):
+    dest = os.path.join(game_data, "Managed", "0Harmony.dll")
+    if not os.path.exists(dest):
+        return True
+    return any(os.path.isfile(ref) and filecmp.cmp(dest, ref, shallow=False)
+               for ref in (os.path.join(source, "0Harmony.dll"), os.path.join(STASH, "0Harmony.dll")))
+
+
 def _apply(game_data, source=None, log=lambda _m: None):
     """apply(), for a caller already holding the lock."""
     source = source or STASH
-    changed = copy_assemblies(game_data, source) + register(game_data)
+    preflight(game_data)
+    if not known_harmony(game_data, source):
+        raise ValueError("Another version of Harmony is installed. Check other mods before continuing.")
+    old = foreign_installs(game_data)
+    with changes(game_data, ["0Harmony", "CbrewTracker"] + old):
+        changed = _remove(game_data, old) if old else []
+        changed += copy_assemblies(game_data, source) + register(game_data)
+        return _finish(game_data, changed, log)
+
+
+def _finish(game_data, changed, log):
     # Keep a valid signing identity on repeat installs. A stale signature
     # alone is still a repairable problem even if the tracker files match.
     bundle = app_bundle(game_data)
@@ -655,6 +760,7 @@ def stamp_repair(when=None):
 # ---------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description="Install or repair the tracker's assemblies.")
+    ap.add_argument("--preflight", metavar="GAME_DATA")
     ap.add_argument("--stash", metavar="BUILD_DIR",
                     help="keep a copy of the built assemblies for later repairs")
     ap.add_argument("--apply", metavar="GAME_DATA",
@@ -673,6 +779,10 @@ def main():
                         n[: -len(".dll")] for n in ASSEMBLIES),
                     help="which assemblies --remove acts on (default: this tracker's)")
     args = ap.parse_args()
+
+    if args.preflight:
+        preflight(args.preflight)
+        return 0
 
     if args.stash:
         for name in stash_from(args.stash):

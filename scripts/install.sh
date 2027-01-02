@@ -67,39 +67,7 @@ Download it again from the releases page."
     exit 1
 fi
 
-# --- into the game ------------------------------------------------------------------------
-# Any running watcher is stopped first, this build's or another's. One left running while
-# the game's files change could put back exactly what this install replaces; the watcher
-# step below starts a fresh one.
-"$HERE/install-watcher-macos.sh" --stop >/dev/null 2>&1 || true
-if [ -n "$GAME_PATH" ]; then
-    "$HERE/install-macos.sh" --game-path "$GAME_PATH"
-else
-    "$HERE/install-macos.sh"
-fi
-
-# --- send anything already recorded --------------------------------------------------------
-#
-# A first submission proves the whole chain works before the player ever launches the game,
-# and on a machine that already has history it backfills the lot. It runs before the watcher
-# starts, because the watcher's own catch-up would otherwise send the same history at the
-# same moment.
-#
-# A failure here is cosmetic and must never fail the install. The tracker is in place by
-# this point and the watcher retries on its own - failing to send is never failing to
-# record.
-if OUT=$("$PY" "$ROOT/ingest/ingest.py" 2>&1) && detail "$OUT" \
-   && OUT=$("$PY" "$ROOT/analysis/submit.py" 2>&1) && detail "$OUT"; then
-    step "Sent what you had recorded"
-else
-    detail "nothing sent now: $OUT"
-    step "Your matches will send after the next game"
-fi
-
-# --- the watcher --------------------------------------------------------------------------
+"$HERE/install-macos.sh" --game-path "$GAME_PATH"
 "$HERE/install-watcher-macos.sh"
-
-echo ""
-echo "Done. Launch Pokemon TCG Live and play."
-echo "Nothing to open - this client records and sends in the background."
+echo "Done. Open cbrew Tracker from the menu bar."
 log_line "OK    install finished"

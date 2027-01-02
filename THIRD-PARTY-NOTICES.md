@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Desktop dependencies
+
+The installer downloads PySide6 Essentials and Shiboken6 6.8.3 from PyPI for the current
+platform. Their notices and license files are included in the installed distributions under
+`~/.ptcgl-tracker/qt-6.8.3`. See [Qt for Python](https://www.qt.io/qt-for-python) and
+[Qt source archives](https://download.qt.io/archive/qt/6.8/6.8.3/).
+Windows can also download the official CPython 3.13.15 embeddable package from
+[python.org](https://www.python.org/). Its license is included in that package.
+
 ## Harmony
 
 `mod/libs/harmony/0Harmony.dll` and `mod/dist/0Harmony.dll` are Harmony 2.4.2 by Andreas

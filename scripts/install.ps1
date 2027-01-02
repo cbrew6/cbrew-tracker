@@ -6,9 +6,8 @@
         .\scripts\install.ps1
 
     Normally reached by double-clicking Install-Windows.cmd; run it directly only to pass
-    -GamePath. Finds the game, installs the tracker into it, and sets the watcher to run
-    at login via a Scheduled Task. After this, launch the game normally - nothing opens
-    and nothing is displayed. Matches record and send in the background.
+    -GamePath. Opens setup before upgrading the game files. Registers a per-user
+    shortcut to the tray app. Settings control recording, sharing and login startup.
 
     A game update removes the tracker; the watcher puts it back by itself. Re-run this
     if it ever says it could not.
@@ -79,41 +78,9 @@ try {
                "`nDownload it again from the releases page.")
     }
 
-    # --- into the game --------------------------------------------------------------
-    # Any running watcher is stopped first, this build's or another's. One left running
-    # while the game's files change could put back exactly what this install replaces;
-    # the watcher step below starts a fresh one.
-    & (Join-Path $Root "scripts\install-watcher-windows.ps1") -Stop -Quiet
     & (Join-Path $Root "scripts\install-windows.ps1") -GamePath $GamePath
-
-    # --- send anything already recorded --------------------------------------------
-    # A first submission proves the whole chain works before the player ever launches the
-    # game, and on a machine that already has history it backfills the lot. It runs
-    # before the watcher starts, because the watcher's own catch-up would otherwise send
-    # the same history at the same moment.
-    #
-    # A failure here is cosmetic and must never fail the install. The tracker is in place
-    # by this point and the watcher retries on its own - failing to send is never failing
-    # to record.
-    try {
-        # A native command that fails does not raise, so check the exit code rather than
-        # trusting the absence of an exception.
-        Write-Detail (& $Python (Join-Path $Root "ingest\ingest.py") 2>&1 | Out-String)
-        if ($LASTEXITCODE -ne 0) { throw "ingest exited $LASTEXITCODE" }
-        Write-Detail (& $Python (Join-Path $Root "analysis\submit.py") 2>&1 | Out-String)
-        if ($LASTEXITCODE -ne 0) { throw "submit exited $LASTEXITCODE" }
-        Write-Step "Sent what you had recorded"
-    } catch {
-        Write-Detail "nothing sent now: $($_.Exception.Message)"
-        Write-Step "Your matches will send after the next game"
-    }
-
-    # --- the watcher ----------------------------------------------------------------
     & (Join-Path $Root "scripts\install-watcher-windows.ps1")
-
-    Write-Host ""
-    Write-Host "Done. Launch Pokemon TCG Live and play."
-    Write-Host "Nothing to open - this client records and sends in the background."
+    Write-Host "Done. Open cbrew Tracker from the notification area next to the clock."
     Write-Log "OK    install finished"
 } catch {
     Write-Fail $_.Exception.Message

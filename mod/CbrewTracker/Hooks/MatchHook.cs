@@ -63,9 +63,20 @@ namespace CbrewTracker.Hooks
         private static PlayerDetails Opponent(PlayerDetails[] players, bool isPlayer1) =>
             players[isPlayer1 ? 1 : 0];
 
-        /// <summary>The client strips a '{...}' suffix before displaying a name; match that.</summary>
-        private static string DisplayName(string raw) =>
-            string.IsNullOrEmpty(raw) ? "" : raw.Split('{')[0];
+        // Renewed by the tray. A crashed or stopped tracker must not keep recording.
+        private static HashSet<string> _startedWith;
+        private static HashSet<string> Capture()
+        {
+            try
+            {
+                var path = System.IO.Path.Combine(_dataDir, "capture.txt");
+                var age = DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(path);
+                if (age.TotalSeconds >= -1 && age.TotalSeconds < 90)
+                    return new HashSet<string>(System.IO.File.ReadAllText(path).Split(' '));
+            }
+            catch (Exception) { }
+            return new HashSet<string>();
+        }
 
         /// <summary>
         /// competitiveElo arrives as 0 outside Arceus League - the game's own PlayerDetails
@@ -73,6 +84,10 @@ namespace CbrewTracker.Hooks
         /// ever see the object. Record that as absent rather than as a rating of zero.
         /// </summary>
         private static object EloOrNull(uint elo) => elo == 0 ? null : (object)elo;
+
+        // Keep the two visible names, never the client's internal suffix.
+        private static string DisplayName(string raw) =>
+            string.IsNullOrEmpty(raw) ? null : raw.Split('{')[0];
 
         private static string DeckName(PlayerDetails p)
         {
@@ -245,8 +260,6 @@ namespace CbrewTracker.Hooks
             try
             {
                 var match = NetworkMatchController.currentMatch;
-                Log.Info($"hook OnMatchCreation fired (currentMatch={(match == null ? "null" : match.matchID)}, "
-                       + $"players={match?.players?.Length ?? -1})");
                 Record(match?.players, match?.matchID, "OnMatchCreation");
             }
             catch (Exception ex)
@@ -266,7 +279,6 @@ namespace CbrewTracker.Hooks
         {
             try
             {
-                Log.Info($"hook StartVersusScene fired (players={details?.Length ?? -1})");
                 Record(details, NetworkMatchController.currentMatchID, "StartVersusScene");
             }
             catch (Exception ex)
@@ -287,59 +299,54 @@ namespace CbrewTracker.Hooks
                 return;   // the other hook already recorded this match
 
             _lastRecordedMatchId = matchId;
+            _openMatchId = null;
+            _startedWith = Capture();
+            if (_startedWith.Count == 0 || string.IsNullOrEmpty(matchId)) return;
             _openMatchId = matchId;
 
             var isP1 = NetworkMatchController.isPlayer1;
             var me = Local(details, isP1);
             var opp = Opponent(details, isP1);
 
-            DeckRecord(me, out var myWins, out var myLosses);
-            DeckOrigin(me, out var mySource, out var myIters);
-            DeckOrigin(opp, out var oppSource, out var oppIters);
-
-            _events.Write(new List<KeyValuePair<string, object>>
+            var fields = new List<KeyValuePair<string, object>>
             {
-                New("schema_version",         EventLog.SchemaVersion),
-                New("event_type",             "match_start"),
-                New("timestamp",              EventLog.Now()),
-                New("match_id",               matchId),
-                New("game_mode",              NetworkMatchController.gameMode.ToString()),
-                New("gameplay_type",          NetworkMatchController.gameplayType.ToString()),
-                New("i_am_player1",           isP1),
-                // Which account is playing. Without it a household or a second account
-                // folds two ladders into one set of statistics, and there is no way to
-                // tell afterwards which match belonged to whom. The same two fields are
-                // recorded for the opponent, read off the same object.
-                New("my_display_name",        DisplayName(me.playerName)),
-                New("my_id_hash",             _events.HashPlayerId(me.playerId)),
-                New("my_elo",                 EloOrNull(me.competitiveElo)),
-                New("my_exp",                 me.playerExp),
-                New("my_deck",                DeckName(me)),
-                New("my_decklist",            DeckList(me)),
-                New("my_deck_wins",           myWins),
-                New("my_deck_losses",         myLosses),
-                New("my_deck_source",         mySource),
-                New("my_deck_iterations",     myIters),
-                New("opponent_display_name",  DisplayName(opp.playerName)),
-                New("opponent_id_hash",       _events.HashPlayerId(opp.playerId)),
-                New("opponent_elo",           EloOrNull(opp.competitiveElo)),
-                // playerExp is the number the versus screen shows outside the top league.
-                // It is ranked LADDER POINTS, not account XP: +10 a win plus a +3 streak
-                // bonus, and 0 in casual. Elo exists only in the top league (see EloOrNull).
-                New("opponent_exp",           opp.playerExp),
-                // Nothing else about the opponent's deck reaches the client.
-                New("opponent_deck_source",   oppSource),
-                New("opponent_deck_iterations", oppIters),
-                New("client_version",         Bootstrap.ClientVersion),
-                New("capture_method",         "mod"),
-            });
-
-            Log.Info(
-                $"match_start {matchId} via {via} as {DisplayName(me.playerName)} "
-                + $"vs {DisplayName(opp.playerName)} " +
-                $"elo={(opp.competitiveElo == 0 ? "none (not Arceus)" : opp.competitiveElo.ToString())} " +
-                $"exp={opp.playerExp} " +
-                $"({NetworkMatchController.gameplayType}/{NetworkMatchController.gameMode})");
+                New("schema_version", 2),
+                New("event_type", "match_start"),
+                New("timestamp", EventLog.Now()),
+                New("match_id", matchId),
+                New("gameplay_type", NetworkMatchController.gameplayType.ToString()),
+                New("game_mode", NetworkMatchController.gameMode.ToString()),
+                New("my_display_name", DisplayName(me.playerName)),
+                New("opponent_display_name", DisplayName(opp.playerName)),
+                New("my_id_hash", _events.HashPlayerId(me.playerId)),
+                New("client_version", Bootstrap.ClientVersion),
+                New("capture_method", "mod")
+            };
+            if (_startedWith.Contains("elo"))
+            {
+                fields.Add(New("my_elo", EloOrNull(me.competitiveElo)));
+                fields.Add(New("opponent_elo", EloOrNull(opp.competitiveElo)));
+                // Below the top league the versus screen shows ladder points.
+                if (me.competitiveElo == 0 || opp.competitiveElo == 0)
+                {
+                    fields.Add(New("my_exp", me.playerExp));
+                    fields.Add(New("opponent_exp", opp.playerExp));
+                }
+            }
+            if (_startedWith.Contains("decklist"))
+                fields.Add(New("my_decklist", DeckList(me)));
+            if (_startedWith.Contains("deckinfo"))
+            {
+                DeckRecord(me, out var wins, out var losses);
+                DeckOrigin(me, out var source, out var iterations);
+                fields.Add(New("my_deck", DeckName(me)));
+                fields.Add(New("my_deck_wins", wins));
+                fields.Add(New("my_deck_losses", losses));
+                fields.Add(New("my_deck_source", source));
+                fields.Add(New("my_deck_iterations", iterations));
+            }
+            _events.Write(fields);
+            Log.Info("match_start recorded");
         }
 
         /// <summary>
@@ -378,81 +385,75 @@ namespace CbrewTracker.Hooks
         {
             try
             {
-                // Logged before the open-match check, so that a gap in the records is
-                // distinguishable from the hook never having run at all.
-                Log.Info($"hook LoadEndBattleScreen fired (abbreviated={useAbbreviatedResults}, "
-                       + $"reason={gameEndReasonLocID}, "
-                       + $"stats={(modification == null ? "none" : "present")})");
-
                 if (_openMatchId == null) return;
                 var matchId = _openMatchId;
                 _openMatchId = null;
 
                 var isP1 = NetworkMatchController.isPlayer1;
 
-                // The same test the game makes in both branches of this method. A null
-                // modification means the concede-timeout path, which is always a loss.
-                var won = modification != null && modification.winner == (isP1 ? 1 : 2);
-
-                // player1Stats belongs to player 1 whoever won, so the seat is the only
-                // thing that selects it. Keying these off the result as well would swap both
-                // players' stats on every match that was lost.
-                var mine   = isP1 ? modification?.player1Stats : modification?.player2Stats;
-                var theirs = isP1 ? modification?.player2Stats : modification?.player1Stats;
-
-                string logPath = null;
-                try
-                {
-                    var data = AccessTools.Field(typeof(EndGameHandler), "_battleLogExportData")
-                        ?.GetValue(__instance) as IEnumerable<IBattleLogData>;
-                    logPath = BattleLogWriter.Save(
-                        System.IO.Path.Combine(_dataDir, "battlelogs"), matchId, data);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn($"battle log not saved: {ex.Message}");
-                }
-
+                _startedWith.IntersectWith(Capture());
+                if (_startedWith.Count == 0) return;
                 long? durationMs = null;
                 try
                 {
-                    var sw = AccessTools.Field(typeof(EndGameHandler), "_matchTimeStopWatch")
+                    var timer = AccessTools.Field(typeof(EndGameHandler), "_matchTimeStopWatch")
                         ?.GetValue(__instance) as System.Diagnostics.Stopwatch;
-                    if (sw != null) durationMs = sw.ElapsedMilliseconds;
+                    if (timer != null && timer.ElapsedMilliseconds > 0)
+                        durationMs = timer.ElapsedMilliseconds;
                 }
-                catch
+                catch (Exception)
                 {
-                    // Duration is a nicety; never fail the record over it.
+                    // Ingest can use the event timestamps if the game timer is unavailable.
+                }
+                string result = null;
+                if (_startedWith.Contains("result") && modification != null &&
+                    (modification.winner == 1 || modification.winner == 2))
+                    result = modification.winner == (isP1 ? 1 : 2) ? "win" : "loss";
+
+                string logPath = null;
+                if (_startedWith.Contains("log"))
+                {
+                    try
+                    {
+                        var data = AccessTools.Field(typeof(EndGameHandler), "_battleLogExportData")
+                            ?.GetValue(__instance) as IEnumerable<IBattleLogData>;
+                        logPath = BattleLogWriter.Save(
+                            System.IO.Path.Combine(_dataDir, "battlelogs"), matchId, data);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"battle log not saved: {ex.Message}");
+                    }
                 }
 
-                _events.Write(new List<KeyValuePair<string, object>>
+                var fields = new List<KeyValuePair<string, object>>
                 {
-                    New("schema_version",      EventLog.SchemaVersion),
-                    New("event_type",          "match_end"),
-                    New("timestamp",           EventLog.Now()),
-                    New("match_id",            matchId),
-                    New("result",              won ? "win" : "loss"),
-                    New("end_reason",          gameEndReasonLocID),
-                    // True when the client skipped the full results screen. Those ends
-                    // carry no per-player stats, so it also explains their absence.
-                    New("abbreviated",         useAbbreviatedResults),
-                    New("duration_ms",         durationMs),
-                    New("my_damage_dealt",     mine?.damageDealt),
-                    New("my_coin_flips_won",   mine?.coinFlipsWon),
-                    New("my_mvp_card",         mine?.mvpCardSourceID),
-                    New("opponent_damage_dealt",   theirs?.damageDealt),
-                    New("opponent_coin_flips_won", theirs?.coinFlipsWon),
-                    New("opponent_mvp_card",       theirs?.mvpCardSourceID),
-                    New("battle_log",          logPath),
-                    New("client_version",      Bootstrap.ClientVersion),
-                    New("capture_method",      "mod"),
-                });
-
-                Log.Info($"match_end {matchId} result={(won ? "win" : "loss")} "
-                       + $"reason={gameEndReasonLocID} "
-                       + $"duration={(durationMs.HasValue ? durationMs / 1000 + "s" : "?")} "
-                       + $"battlelog={(logPath == null ? "none" : System.IO.Path.GetFileName(logPath))}"
-                       + $"{(useAbbreviatedResults ? " (abbreviated - no stats)" : "")}");
+                    New("schema_version", 2),
+                    New("event_type", "match_end"),
+                    New("timestamp", EventLog.Now()),
+                    New("match_id", matchId),
+                    New("duration_ms", durationMs),
+                    New("result", result),
+                    New("battle_log", logPath)
+                };
+                if (_startedWith.Contains("result"))
+                    fields.Add(New("end_reason", gameEndReasonLocID));
+                if (_startedWith.Contains("log"))
+                {
+                    // Ingest uses this marker to distinguish old events with reversed loss stats.
+                    fields.Add(New("abbreviated", useAbbreviatedResults));
+                    // Stats belong to the player's seat regardless of who won.
+                    var mine = isP1 ? modification?.player1Stats : modification?.player2Stats;
+                    var theirs = isP1 ? modification?.player2Stats : modification?.player1Stats;
+                    fields.Add(New("my_damage_dealt", mine?.damageDealt));
+                    fields.Add(New("my_coin_flips_won", mine?.coinFlipsWon));
+                    fields.Add(New("my_mvp_card", mine?.mvpCardSourceID));
+                    fields.Add(New("opponent_damage_dealt", theirs?.damageDealt));
+                    fields.Add(New("opponent_coin_flips_won", theirs?.coinFlipsWon));
+                    fields.Add(New("opponent_mvp_card", theirs?.mvpCardSourceID));
+                }
+                _events.Write(fields);
+                Log.Info("match_end recorded");
             }
             catch (Exception ex)
             {

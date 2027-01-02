@@ -1,5 +1,20 @@
 # Changelog
 
+### 2.0.0-rc.1 • Desktop release candidate
+
+- Split setup into Game, Recording, Sharing, Startup and Review. Go back to revise choices before finishing setup.
+- Added **Quit Tracker** below **Settings** in the Windows tray and macOS menu bar. Match settings and Startup & updates have separate tabs. Uninstall is available from either tab and the downloaded uninstallers remain available for recovery.
+- Preserved the installation ID for the same HTTPS destination on 1.x upgrades while leaving sharing off for review.
+
+- Added Windows tray and macOS menu bar controls with dark mode, setup warnings and separate recording and sharing settings.
+- Added three recording and sharing options for each HTTPS destination. Battle logs require confirmation, ratings use paired Elo or ladder points, and one deck switch covers cards and stats. Older partial deck selections remain available.
+- Restored queue, format, game version and capture method at match start and finish so Dialga can label Casual games even without ratings. The final update includes the available end reason and, with Battle Log sharing, battle stats for matches with known results.
+- Sharing includes both display names and match timing, then the result when available. Clearing the last Share box switches sharing off. Setup preselects daily update checks on both fresh installs and reinstalls.
+- Added upgrade checks, startup verification, local rollback for game file changes, and automatic repair after supported game updates. Errors use local status and OS notifications.
+- Preserved 1.x history. Sharing requires review when moving from 1.x. Removed the season rank hook and separate account fields from new submissions.
+- Fixed the first Match settings window staying hidden after Windows setup.
+- Test the default receiver, live game updates, sign-in and macOS signing before general distribution.
+
 ### v1.0.1 - macOS Keychain fix
 
 Fixed unnecessary macOS Keychain prompts on repeat installations. The installer now keeps the game's valid signature when the tracker files are unchanged. macOS may still ask for access after a first install or game update.

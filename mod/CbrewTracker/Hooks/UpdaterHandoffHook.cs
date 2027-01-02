@@ -112,6 +112,10 @@ namespace CbrewTracker.Hooks
         {
             try
             {
+                // Leave the game's normal update path alone when tracking is stopped.
+                var lease = Path.Combine(_dataDir, "capture.txt");
+                var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(lease);
+                if (age.TotalSeconds < -1 || age.TotalSeconds >= 90) return;
                 if (_os == Os.Windows)
                 {
                     PrefixWindows(fileName, ref arguments);

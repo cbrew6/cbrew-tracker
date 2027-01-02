@@ -69,7 +69,6 @@ namespace CbrewTracker
             }
 
             MatchHook.Initialize(events, dataDir);
-            SeasonRankHook.Initialize(events);
             UpdaterHandoffHook.Initialize(dataDir);
 
             try
@@ -102,17 +101,6 @@ namespace CbrewTracker
         {
             var harmony = new Harmony(HarmonyId);
             harmony.CreateClassProcessor(typeof(MatchHook)).Patch();
-            // Separate processor on purpose: the season-rank types are resolved by name at
-            // patch time, so a game update that moves them must cost live Elo and nothing
-            // else. Match capture is the thing that must never go down with it.
-            try
-            {
-                harmony.CreateClassProcessor(typeof(SeasonRankHook)).Patch();
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"Season-rank hook could not be applied (live Elo disabled): {ex.Message}");
-            }
             // Separate again, for the same reason. This one patches a BCL method rather than a
             // game method, and if that ever fails the cost must be the seamless re-attach after
             // an update - never match capture. Its Prepare() skips it entirely on any platform

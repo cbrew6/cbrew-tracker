@@ -115,6 +115,14 @@ def start(exe):
     return "CreateProcess"
 
 
+def launch_error(kind):
+    try:
+        with open(os.path.join(DATA, "launch-error"), "w", encoding="ascii") as f:
+            f.write(kind)
+    except OSError:
+        pass
+
+
 class Game:
     """Starts the game exactly once, from whichever thread gets there first.
 
@@ -134,12 +142,14 @@ class Game:
                 return
             self._started = True
         if not self.exe:
+            launch_error("launch")
             log("could not find the game to start it - start it yourself")
             return
         try:
             how = start(self.exe)
             log("started %s (%s, in %s)" % (self.exe, how, os.path.dirname(self.exe)))
         except Exception as exc:
+            launch_error("launch")
             log("could not start the game at all (%s) - start it yourself" % exc)
 
 
@@ -170,6 +180,7 @@ def repair(game):
         log("repair skipped (%s) - the watcher will put it back once the game is closed"
             % outcome["skipped"])
     else:
+        launch_error("repair")
         log("repair failed (%s) - the watcher will put it back once the game is closed"
             % outcome.get("failed"))
 

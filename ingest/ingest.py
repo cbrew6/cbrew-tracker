@@ -7,6 +7,7 @@ keyed by match_id, so re-ingesting the same log changes nothing.
 """
 
 import argparse
+from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -337,6 +338,16 @@ END_FIELDS = (
 )
 
 
+def elapsed_ms(start, end):
+    """Fallback when the game timer is unavailable. Event timestamps are UTC."""
+    try:
+        first, last = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (start, end))
+        milliseconds = (last - first) // timedelta(milliseconds=1)
+        return milliseconds if 0 < milliseconds <= 2_147_483_647 else None
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def end_stats(end):
     """The match_end fields, with the two players' stats the right way round.
 
@@ -492,6 +503,8 @@ def ingest(events_path, db_path):
             "result":     end.get("result"),
         }
         row.update(end_stats(end))
+        if start.get("schema_version") == 2 and not row["duration_ms"] and row["ended_at"]:
+            row["duration_ms"] = elapsed_ms(row["started_at"], row["ended_at"])
         for f in START_FIELDS:
             row[f] = start.get(f)
 
@@ -500,7 +513,7 @@ def ingest(events_path, db_path):
         # so nothing downstream presents an inference as if it were captured.
         if row.get("my_display_name"):
             row["my_name_source"] = "mod"
-        else:
+        elif start.get("schema_version") != 2:
             inferred = local_name_from_log(find_log(row.get("battle_log"), events_path),
                                            row.get("opponent_display_name"))
             if inferred:

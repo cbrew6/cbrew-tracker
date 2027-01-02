@@ -3,27 +3,10 @@
 
     python examples/receiver.py --port 8765 --db leaderboard.sqlite
 
-Then point a tracker at it, either for one run:
-
-    python analysis/submit.py --endpoint http://127.0.0.1:8765/submit.php
-
-or for good, by setting "endpoint" in ~/.ptcgl-tracker/submit.json.
-
-Standard library only, single-threaded, no TLS and no authentication beyond recording which
-install key sent what - a starting point to read and build on, not something to put on the
-internet as it is. Everything it implements is described in README.md under "Running your
-own leaderboard".
-
-It does what any receiver has to do:
-
-  * accept POSTed JSON in payload_version 1 and answer {"ok": true} - anything else, an HTML
-    error page included, makes the tracker retry later;
-  * upsert on (install key, match_id), because every match arrives at least twice: once
-    when it starts and again when it ends;
-  * keep the match exactly as it arrived, so anything can be derived from it later.
-
-And the optional verify endpoint behind `submit.py --verify`: a GET to the same URL with
-"submit.php" replaced by "verify.php", answering non-null counts per field.
+This local demonstration uses plain HTTP. For client tests, put a trusted HTTPS
+frontend in front of the receiver and enter its address in Settings. Keep the demo
+private. Replace an unfinished row with its final snapshot using installation
+key and match ID. Both display names travel on the match when available.
 """
 
 import argparse

@@ -16,3 +16,4 @@ __pycache__/
 # Machine-specific by definition - it holds this PC's manifests and, in source.txt, the
 # path they came from. It must never be committed and must never end up in a release zip.
 backup/
+/dist/

@@ -19,7 +19,7 @@
 # The cost of that is a deployed copy which can go stale: editing the checkout changes
 # nothing until this script is run again.
 
-set -eu
+set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -36,52 +36,44 @@ unload_agent() {
     # but prints a deprecation notice; `bootout` is the documented replacement and fails
     # harmlessly when the job is not loaded.
     launchctl bootout "gui/$(id -u)/$1" >/dev/null 2>&1 || true
-    launchctl unload -w "$2" >/dev/null 2>&1 || true
+    launchctl unload "$2" >/dev/null 2>&1 || true
 }
 
 stop_everything() {
+    "$PY" "$HERE/deploy.py" --stop
     unload_agent "$LABEL" "$PLIST"
+    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+        fail "The old tracker is still registered. Sign out and retry."
+        exit 1
+    fi
     # Agents another build of this tracker registered under its own label. Both would
     # watch the same events.jsonl, and the other would keep putting its own build back
     # into the game, so only one may ever be registered.
     for other in "$HOME"/Library/LaunchAgents/com.cbrew.ptcgl-tracker*.plist; do
         [ -f "$other" ] || continue
         other_label=$(basename "$other" .plist)
+        plutil -p "$other" | grep -F "$PTCGL_DATA/watcher.log" >/dev/null || continue
         detail "removing another build's watcher ($other_label)"
         unload_agent "$other_label" "$other"
         rm -f "$other"
     done
-    # Anything still polling, however it was started. Without this a re-run leaves the old
-    # process alive beside the new one, and two watchers submit the same match twice.
-    pkill -f "$PTCGL_DATA/bin/watch.py" >/dev/null 2>&1 || true
-    pkill -f "$ROOT/scripts/watch.py" >/dev/null 2>&1 || true
+    # A manually launched tracker responds to the shutdown marker too.
+    if [ -f "$PTCGL_DATA/tray.ready" ]; then
+        previous=$(cat "$PTCGL_DATA/tray.ready")
+        if ps -p "$previous" -o command= 2>/dev/null | grep -F "$BIN/watch.py" >/dev/null; then
+            fail "The previous tracker is still running. Quit it and retry."
+            exit 1
+        fi
+    fi
 }
 
+PY=$(find_python) || exit 1
 if [ "${1:-}" = "--stop" ]; then
     stop_everything
     rm -f "$PLIST"
     echo "Watcher stopped and removed."
     exit 0
 fi
-
-PY=$(find_python) || exit 1
-
-stop_everything
-
-# --- deploy the files the watcher needs ------------------------------------------------
-#
-# watch.py resolves both layouts on its own: in the checkout it looks one level up for
-# ingest/ and analysis/, and here it finds them beside itself.
-detail "Deploying the watcher to $BIN"
-rm -rf "$BIN"
-mkdir -p "$BIN/ingest" "$BIN/analysis"
-cp "$ROOT/scripts/watch.py" "$ROOT/scripts/healthcheck.py" "$ROOT/scripts/modinstall.py" "$BIN/"
-cp "$ROOT/ingest/ingest.py" "$ROOT/ingest/clrmeta.py" "$BIN/ingest/"
-cp "$ROOT/analysis/submit.py" "$ROOT/analysis/seasons.py" "$BIN/analysis/"
-# VERSION too: submit.py reads it from one level above analysis/, and without it every match
-# the watcher sends would report the client as "unknown".
-cp "$ROOT/VERSION" "$BIN/"
-detail "deployed $(find "$BIN" -name '*.py' | wc -l | tr -d ' ') files"
 
 # --- the relauncher -------------------------------------------------------------------------
 #
@@ -99,7 +91,10 @@ detail "deployed $(find "$BIN" -name '*.py' | wc -l | tr -d ' ') files"
 # written relauncher costs the seamless re-attach and never the game opening.
 RELAUNCHER="$PTCGL_DATA/cbrew Tracker.app"
 detail "Building the relauncher at $RELAUNCHER"
-rm -rf "$RELAUNCHER"
+if [ -e "$RELAUNCHER" ] && [ "$(plutil -extract CFBundleIdentifier raw "$RELAUNCHER/Contents/Info.plist")" != "com.cbrew.tracker.relauncher" ]; then
+    fail "An unrecognized application is using the relauncher path."
+    exit 1
+fi
 mkdir -p "$RELAUNCHER/Contents/MacOS"
 cat >"$RELAUNCHER/Contents/Info.plist" <<INFO_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -153,7 +148,7 @@ open_game() {
         log "could not open \$APP - trying the game's bundle id instead"
     fi
     log "opening the game by its bundle id"
-    open -b "\$GAME_ID" || log "could not open the game at all - open it yourself"
+    open -b "\$GAME_ID" || { log "could not open the game at all - open it yourself"; echo launch >"\$DATA/launch-error"; }
 }
 trap open_game EXIT
 
@@ -206,7 +201,7 @@ else
     case "\$RC" in
         0) log "tracker is back in the game" ;;
         2) log "repair skipped (reason above) - the watcher will retry once the game is closed" ;;
-        *) log "repair failed (exit \$RC) - the watcher will retry once the game is closed" ;;
+        *) echo repair >"\$DATA/launch-error"; log "repair failed (exit \$RC) - the watcher will retry once the game is closed" ;;
     esac
 fi
 rm -f "\$DATA/handoff.json"
@@ -216,7 +211,7 @@ chmod +x "$RELAUNCHER/Contents/MacOS/relaunch"
 if ! plutil -lint "$RELAUNCHER/Contents/Info.plist" >/dev/null 2>&1 || ! bash -n "$RELAUNCHER/Contents/MacOS/relaunch"; then
     # The mod only hands over to a relauncher whose executable exists, so removing a bad one
     # is enough to make updates fall back to the watcher rather than to a broken hand-off.
-    rm -rf "$RELAUNCHER"
+    rm -f "$RELAUNCHER/Contents/MacOS/relaunch"
     detail "the relauncher came out malformed and was removed - updates will re-attach on the next game close instead"
 else
     detail "relauncher ready"
@@ -231,34 +226,14 @@ fi
 # opening its log. An import error with nowhere to land is how a watcher disappears
 # without explanation.
 mkdir -p "$HOME/Library/LaunchAgents" "$PTCGL_DATA"
-cat >"$PLIST" <<PLIST_EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>$LABEL</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$PY</string>
-        <string>$BIN/watch.py</string>
-        <string>--log</string>
-        <string>$LOGFILE</string>
-    </array>
-    <key>WorkingDirectory</key>
-    <string>$BIN</string>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>ProcessType</key>
-    <string>Background</string>
-    <key>StandardErrorPath</key>
-    <string>$CRASHLOG</string>
-</dict>
-</plist>
-PLIST_EOF
+"$PY" - "$PLIST" "$LABEL" "$BIN" "$LOGFILE" "$CRASHLOG" <<'PYEOF'
+import plistlib, sys
+path, label, folder, log, crash = sys.argv[1:]
+with open(path, "wb") as f:
+    plistlib.dump(dict(Label=label, ProgramArguments=[sys.executable,folder+"/watch.py","--log",log,"--login"],
+        WorkingDirectory=folder,RunAtLoad=True,KeepAlive={"SuccessfulExit":False},
+        ProcessType="Interactive",StandardErrorPath=crash), f)
+PYEOF
 
 # plutil before launchctl: a malformed plist is rejected with a message about the file
 # rather than about what is wrong with it, and this is a generated file so a mistake here
@@ -269,22 +244,20 @@ if ! plutil -lint "$PLIST" >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null; then
-    # Older verb, for a macOS where bootstrap is unavailable or the job is somehow still
-    # registered. One of the two works everywhere this runs.
-    launchctl load -w "$PLIST" >/dev/null 2>&1 || true
+launchctl enable "gui/$(id -u)/$LABEL"
+if ! launchctl bootstrap "gui/$(id -u)" "$PLIST"; then
+    fail "Could not register the tracker. Check login item permissions."
+    exit 1
 fi
-launchctl kickstart -k "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
-
-sleep 2
-if pgrep -f "$BIN/watch.py" >/dev/null 2>&1; then
-    RUNNING="yes, pid $(pgrep -f "$BIN/watch.py" | tr '\n' ' ')"
-else
-    RUNNING="not detected - check $CRASHLOG"
+if ! "$PY" -c 'import json,sys;sys.exit(0 if json.load(open(sys.argv[1]))["startup"] else 1)' "$PTCGL_DATA/preferences.json"; then
+    nohup "$PY" "$BIN/watch.py" --log "$LOGFILE" </dev/null >>"$CRASHLOG" 2>&1 &
 fi
-
-step "Set it to start when you log in"
-detail "LaunchAgent: $PLIST"
-detail "running now: $RUNNING"
-detail "log: $LOGFILE"
-detail "stop with: scripts/install-watcher-macos.sh --stop"
+for _ in $(seq 1 20); do
+    if [ -s "$PTCGL_DATA/tray.ready" ]; then
+        step "Tracker is running. Open it from the menu bar."
+        exit 0
+    fi
+    sleep 1
+done
+fail "The tracker did not confirm startup. Check $CRASHLOG."
+exit 1

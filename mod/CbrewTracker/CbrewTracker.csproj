@@ -6,11 +6,12 @@
   -->
 
   <PropertyGroup>
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">../libs/game</GameManagedDir>
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>CbrewTracker</AssemblyName>
     <RootNamespace>CbrewTracker</RootNamespace>
     <LangVersion>9.0</LangVersion>
-    <Version>1.0.1</Version>
+    <Version>2.0.0-rc.1</Version>
     <!-- The plain version, without the SDK's default "+<commit>" suffix. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
@@ -36,27 +37,27 @@
   -->
   <ItemGroup>
     <Reference Include="TPCI.RainierClient">
-      <HintPath>../libs/game/TPCI.RainierClient.dll</HintPath>
+      <HintPath>$(GameManagedDir)/TPCI.RainierClient.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="SharedLogicUtils">
-      <HintPath>../libs/game/SharedLogicUtils.dll</HintPath>
+      <HintPath>$(GameManagedDir)/SharedLogicUtils.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="RainierClientSDK">
-      <HintPath>../libs/game/RainierClientSDK.dll</HintPath>
+      <HintPath>$(GameManagedDir)/RainierClientSDK.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="MatchLogic">
-      <HintPath>../libs/game/MatchLogic.dll</HintPath>
+      <HintPath>$(GameManagedDir)/MatchLogic.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine">
-      <HintPath>../libs/game/UnityEngine.dll</HintPath>
+      <HintPath>$(GameManagedDir)/UnityEngine.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.CoreModule">
-      <HintPath>../libs/game/UnityEngine.CoreModule.dll</HintPath>
+      <HintPath>$(GameManagedDir)/UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
